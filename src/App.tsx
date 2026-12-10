@@ -48,6 +48,7 @@ import {
   ArrowLeftRight,
   BadgeCheck,
   Sparkles,
+  KeyRound,
 } from 'lucide-react';
 
 // ============================================================================
@@ -311,15 +312,54 @@ const INITIAL_USERS: AppUser[] = [
   },
   {
     id: 'usr-admin-1',
-    name: 'Zainab Farooq (Ops Lead)',
-    email: 'admin@trukly.pk',
-    phone: '+92 300 0009911',
+    name: 'Muhammad Abdullah',
+    email: 'admin@trucly.pk',
+    phone: 'UET Taxila Ops',
     role: 'admin',
-    city: 'Islamabad',
+    city: 'Taxila',
     verificationStatus: 'verified',
     joinedAt: '2025-08-01',
   },
 ];
+
+const DEFAULT_STARTER_PASSWORD = '1234567';
+const STORAGE_USERS_KEY = 'trukly_users_v1';
+const STORAGE_PASSWORDS_KEY = 'trukly_passwords_v1';
+
+const buildInitialPasswords = (list: AppUser[]): Record<string, string> => {
+  const map: Record<string, string> = {};
+  list.forEach((u) => {
+    map[u.id] = DEFAULT_STARTER_PASSWORD;
+  });
+  return map;
+};
+
+const loadStoredUsers = (): AppUser[] => {
+  try {
+    const raw = localStorage.getItem(STORAGE_USERS_KEY);
+    if (!raw) return INITIAL_USERS;
+    const parsed = JSON.parse(raw) as AppUser[];
+    if (!Array.isArray(parsed) || parsed.length === 0) return INITIAL_USERS;
+    const adminTemplate = INITIAL_USERS.find((u) => u.id === 'usr-admin-1');
+    return parsed.map((u) =>
+      u.id === 'usr-admin-1' && adminTemplate ? adminTemplate : u
+    );
+  } catch {
+    return INITIAL_USERS;
+  }
+};
+
+const loadStoredPasswords = (list: AppUser[]): Record<string, string> => {
+  const defaults = buildInitialPasswords(list);
+  try {
+    const raw = localStorage.getItem(STORAGE_PASSWORDS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Record<string, string>;
+    return { ...defaults, ...parsed };
+  } catch {
+    return defaults;
+  }
+};
 
 const INITIAL_VEHICLES: Vehicle[] = [
   {
@@ -1017,8 +1057,14 @@ interface AppContextValue {
   confirmDialog: ConfirmDialogState | null;
   openConfirmDialog: (cfg: Omit<ConfirmDialogState, 'open'>) => void;
   closeConfirmDialog: () => void;
+  prefillLoginEmail: string | null;
+  setPrefillLoginEmail: React.Dispatch<React.SetStateAction<string | null>>;
   loginDemoRole: (role: UserRole | 'guest') => Promise<void>;
   loginWithCredentials: (email: string, password: string) => Promise<boolean>;
+  changePassword: (
+    currentPassword: string,
+    newPassword: string
+  ) => Promise<boolean>;
   registerAccount: (payload: {
     name: string;
     email: string;
@@ -1089,16 +1135,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
 }) => {
   const [currentRoute, setCurrentRoute] = useState<RoutePath>('/');
-  const [users, setUsers] = useState<AppUser[]>(INITIAL_USERS);
+  const [users, setUsers] = useState<AppUser[]>(() => loadStoredUsers());
+  const [userPasswords, setUserPasswords] = useState<Record<string, string>>(
+    () => loadStoredPasswords(loadStoredUsers())
+  );
   const [vehicles, setVehicles] = useState<Vehicle[]>(INITIAL_VEHICLES);
   const [bookings, setBookings] = useState<BookingRequest[]>(INITIAL_BOOKINGS);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
+  const [prefillLoginEmail, setPrefillLoginEmail] = useState<string | null>(
+    null
+  );
   const [searchFilters, setSearchFilters] =
     useState<VehicleSearchFilters>(DEFAULT_FILTERS);
   const [isLoadingAction, setIsLoadingAction] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [confirmDialog, setConfirmDialog] =
     useState<ConfirmDialogState | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_USERS_KEY, JSON.stringify(users));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [users]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_PASSWORDS_KEY, JSON.stringify(userPasswords));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [userPasswords]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -1163,9 +1231,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           ? 'customer@trukly.pk'
           : role === 'driver'
           ? 'driver@trukly.pk'
-          : 'admin@trukly.pk';
+          : 'admin@trucly.pk';
 
       const found = users.find((u) => u.email === targetEmail) || null;
+      if (
+        found &&
+        userPasswords[found.id] &&
+        userPasswords[found.id] !== DEFAULT_STARTER_PASSWORD
+      ) {
+        setPrefillLoginEmail(found.email);
+        navigate('/login');
+        pushToast({
+          type: 'info',
+          title: 'Private Password Required',
+          description: `Password was customized for ${found.email}. Please sign in with your private password.`,
+        });
+        return;
+      }
+
       setCurrentUser(found);
       if (role === 'customer') navigate('/customer/dashboard');
       if (role === 'driver') navigate('/driver/dashboard');
@@ -1177,11 +1260,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         description: found ? `Welcome back, ${found.name}` : undefined,
       });
     },
-    [users, navigate, pushToast]
+    [users, userPasswords, navigate, pushToast]
   );
 
   const loginWithCredentials = useCallback(
-    async (email: string, _password: string): Promise<boolean> => {
+    async (email: string, password: string): Promise<boolean> => {
       setIsLoadingAction(true);
       await sleep(SERVICE_CONFIG.SIMULATED_LATENCY_MS);
       setIsLoadingAction(false);
@@ -1193,7 +1276,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           type: 'error',
           title: 'Account not found',
           description:
-            'Try customer@trukly.pk, driver@trukly.pk, admin@trukly.pk, or register a new account.',
+            'Try customer@trukly.pk, driver@trukly.pk, admin@trucly.pk, or register a new account.',
+        });
+        return false;
+      }
+
+      const expectedPassword =
+        userPasswords[matched.id] ?? DEFAULT_STARTER_PASSWORD;
+      if (password !== expectedPassword) {
+        pushToast({
+          type: 'error',
+          title: 'Incorrect Password',
+          description:
+            'The password you entered does not match this account.',
         });
         return false;
       }
@@ -1210,7 +1305,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       });
       return true;
     },
-    [users, navigate, pushToast]
+    [users, userPasswords, navigate, pushToast]
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<boolean> => {
+      if (!currentUser) return false;
+      setIsLoadingAction(true);
+      await sleep(SERVICE_CONFIG.SIMULATED_LATENCY_MS);
+      setIsLoadingAction(false);
+
+      const expectedPassword =
+        userPasswords[currentUser.id] ?? DEFAULT_STARTER_PASSWORD;
+      if (currentPassword !== expectedPassword) {
+        pushToast({
+          type: 'error',
+          title: 'Current password is incorrect',
+          description: 'Please enter your current password accurately.',
+        });
+        return false;
+      }
+
+      if (newPassword.trim().length < 6) {
+        pushToast({
+          type: 'error',
+          title: 'Password too short',
+          description: 'New password must be at least 6 characters.',
+        });
+        return false;
+      }
+
+      setUserPasswords((prev) => ({
+        ...prev,
+        [currentUser.id]: newPassword,
+      }));
+
+      pushToast({
+        type: 'success',
+        title: 'Password Updated Successfully',
+        description:
+          'Your private password is active. 1-click preview bypass is now locked for this account.',
+      });
+      return true;
+    },
+    [currentUser, userPasswords, pushToast]
   );
 
   const registerAccount = useCallback(
@@ -1256,6 +1394,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       };
 
       setUsers((prev) => [newUser, ...prev]);
+      setUserPasswords((prev) => ({ ...prev, [newUser.id]: payload.password }));
       setCurrentUser(newUser);
       navigate(
         payload.role === 'driver' ? '/driver/dashboard' : '/customer/dashboard'
@@ -1588,6 +1727,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         closeConfirmDialog,
         loginDemoRole,
         loginWithCredentials,
+        changePassword,
+        prefillLoginEmail,
+        setPrefillLoginEmail,
         registerAccount,
         logout,
         addVehicle,
@@ -1823,6 +1965,132 @@ const VehicleCard: React.FC<{ vehicle: Vehicle }> = ({ vehicle }) => {
           <ArrowRight className="w-4 h-4" />
         </button>
       </div>
+    </div>
+  );
+};
+
+const ChangePasswordCard: React.FC = () => {
+  const { currentUser, changePassword, isLoadingAction } = useApp();
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [localError, setLocalError] = useState('');
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLocalError('');
+    if (!currentPassword) {
+      setLocalError('Please enter your current password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      setLocalError('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setLocalError('New password and confirmation do not match.');
+      return;
+    }
+
+    const ok = await changePassword(currentPassword, newPassword);
+    if (ok) {
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+    }
+  };
+
+  return (
+    <div className="bg-[#FAF6EC] rounded-2xl border border-[#D8CEB8] p-6 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-[#142B3B] text-[#FBBF24] flex items-center justify-center shrink-0">
+            <KeyRound className="w-4 h-4" />
+          </div>
+          <div>
+            <h3 className="font-heading font-bold text-base text-[#142B3B]">
+              Private Access & Password Security
+            </h3>
+            <p className="text-xs text-[#5C6B7A]">
+              Update the password for <strong className="text-[#142B3B]">{currentUser?.email}</strong> to keep this {currentUser?.role} portal private.
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowPasswords((v) => !v)}
+          className="text-xs font-semibold text-[#5C6B7A] hover:text-[#142B3B] inline-flex items-center gap-1"
+        >
+          {showPasswords ? (
+            <>
+              <EyeOff className="w-3.5 h-3.5" /> Hide
+            </>
+          ) : (
+            <>
+              <Eye className="w-3.5 h-3.5" /> Show
+            </>
+          )}
+        </button>
+      </div>
+
+      {localError && (
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{localError}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="grid sm:grid-cols-3 gap-3">
+        <div>
+          <label className="block text-xs font-semibold text-[#142B3B] mb-1">
+            Current Password
+          </label>
+          <input
+            type={showPasswords ? 'text' : 'password'}
+            value={currentPassword}
+            onChange={(e) => setCurrentPassword(e.target.value)}
+            placeholder="Starter: 1234567"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CEB8] bg-[#FFFDF8] text-sm text-[#142B3B] focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-[#142B3B] mb-1">
+            New Password
+          </label>
+          <input
+            type={showPasswords ? 'text' : 'password'}
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Min 6 characters"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CEB8] bg-[#FFFDF8] text-sm text-[#142B3B] focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold text-[#142B3B] mb-1">
+            Confirm New Password
+          </label>
+          <input
+            type={showPasswords ? 'text' : 'password'}
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            placeholder="Re-enter new password"
+            className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CEB8] bg-[#FFFDF8] text-sm text-[#142B3B] focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
+          />
+        </div>
+        <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
+          <p className="text-[11px] text-[#5C6B7A]">
+            Once changed from <span className="font-semibold">1234567</span>, 1-click quick role switching will require this private password.
+          </p>
+          <button
+            type="submit"
+            disabled={isLoadingAction}
+            className="px-5 py-2.5 rounded-xl bg-[#142B3B] hover:bg-[#F28C28] text-white text-xs sm:text-sm font-semibold transition disabled:opacity-60 whitespace-nowrap"
+          >
+            {isLoadingAction ? 'Updating...' : 'Update Password'}
+          </button>
+        </div>
+      </form>
     </div>
   );
 };
@@ -2694,6 +2962,8 @@ const AuthPage: React.FC<{
     loginWithCredentials,
     registerAccount,
     loginDemoRole,
+    prefillLoginEmail,
+    setPrefillLoginEmail,
     isLoadingAction,
     navigate,
   } = useApp();
@@ -2704,8 +2974,10 @@ const AuthPage: React.FC<{
   );
   const [showPassword, setShowPassword] = useState(false);
 
-  const [loginEmail, setLoginEmail] = useState('customer@trukly.pk');
-  const [loginPassword, setLoginPassword] = useState('demo1234');
+  const [loginEmail, setLoginEmail] = useState(
+    prefillLoginEmail || 'admin@trucly.pk'
+  );
+  const [loginPassword, setLoginPassword] = useState('');
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -2720,6 +2992,15 @@ const AuthPage: React.FC<{
     setTab(initialTab);
     if (forceDriver) setRole('driver');
   }, [initialTab, forceDriver]);
+
+  useEffect(() => {
+    if (prefillLoginEmail) {
+      setTab('login');
+      setLoginEmail(prefillLoginEmail);
+      setLoginPassword('');
+      setPrefillLoginEmail(null);
+    }
+  }, [prefillLoginEmail, setPrefillLoginEmail]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2839,7 +3120,7 @@ const AuthPage: React.FC<{
                     type={showPassword ? 'text' : 'password'}
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Enter password"
+                    placeholder="Enter password (starter: 1234567)"
                     className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-[#D8CEB8] bg-[#FFFDF8] text-sm text-[#142B3B] focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
                   />
                   <button
@@ -2855,6 +3136,9 @@ const AuthPage: React.FC<{
                     )}
                   </button>
                 </div>
+                <p className="text-[11px] text-[#5C6B7A] mt-1.5">
+                  Starter password for <span className="font-semibold">admin@trucly.pk</span>, customer & driver accounts is <span className="font-semibold">1234567</span> (changeable inside Profile & Password).
+                </p>
               </div>
 
               <button
@@ -2868,7 +3152,7 @@ const AuthPage: React.FC<{
 
               <div className="pt-4 border-t border-[#D8CEB8]">
                 <p className="text-xs font-semibold text-[#5C6B7A] mb-2.5 text-center">
-                  Instant 1-Click Demo Login
+                  Instant 1-Click Demo Login (locked once password is changed)
                 </p>
                 <div className="grid grid-cols-3 gap-2">
                   <button
@@ -4119,7 +4403,7 @@ const CustomerDashboardPage: React.FC = () => {
           icon: MessageSquare,
           badge: kpis.pendingOrNeg,
         },
-        { id: 'profile', label: 'Profile', icon: User },
+        { id: 'profile', label: 'Profile & Password', icon: User },
       ]}
     >
       {(activeTab === 'overview' || activeTab === 'bookings') && (
@@ -4206,36 +4490,40 @@ const CustomerDashboardPage: React.FC = () => {
         )}
 
       {activeTab === 'profile' && (
-        <div className="bg-[#FAF6EC] rounded-2xl border border-[#D8CEB8] p-6 shadow-sm space-y-4">
-          <h3 className="font-heading font-bold text-lg text-[#142B3B]">
-            Customer Account Profile
-          </h3>
-          <div className="grid sm:grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Full Name / Business</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.name}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Email</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.email}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Phone</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.phone}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Primary City</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.city}
-              </p>
+        <div className="space-y-6">
+          <div className="bg-[#FAF6EC] rounded-2xl border border-[#D8CEB8] p-6 shadow-sm space-y-4">
+            <h3 className="font-heading font-bold text-lg text-[#142B3B]">
+              Customer Account Profile
+            </h3>
+            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Full Name / Business</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.name}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Email</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.email}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Phone</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.phone}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Primary City</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.city}
+                </p>
+              </div>
             </div>
           </div>
+
+          <ChangePasswordCard />
         </div>
       )}
     </DashboardShell>
@@ -4570,7 +4858,7 @@ const DriverDashboardPage: React.FC = () => {
           badge: pendingActionCount,
         },
         { id: 'offers', label: 'Fare Offers', icon: Banknote },
-        { id: 'profile', label: 'Profile', icon: User },
+        { id: 'profile', label: 'Profile & Password', icon: User },
       ]}
     >
       {activeTab === 'overview' && (
@@ -4881,41 +5169,51 @@ const DriverDashboardPage: React.FC = () => {
         )}
 
       {activeTab === 'profile' && (
-        <div className="bg-[#FAF6EC] rounded-2xl border border-[#D8CEB8] p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="font-heading font-bold text-lg text-[#142B3B]">
-              Driver Partner Profile
-            </h3>
-            <VerifiedDriverBadge
-              status={currentUser?.verificationStatus || 'pending'}
-            />
+        <div className="space-y-6">
+          <div className="bg-[#FAF6EC] rounded-2xl border border-[#D8CEB8] p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-heading font-bold text-lg text-[#142B3B]">
+                Driver Partner Profile
+              </h3>
+              <VerifiedDriverBadge
+                status={currentUser?.verificationStatus || 'pending'}
+              />
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Full Name</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.name}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Email</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.email}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Phone (+92)</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.phone}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">LTV / HTV License</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.licenseNumber || 'Not provided'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Masked CNIC Reference</p>
+                <p className="font-semibold text-[#142B3B]">
+                  {currentUser?.cnicMasked || 'Not provided'}
+                </p>
+              </div>
+            </div>
           </div>
-          <div className="grid sm:grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Full Name</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.name}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Phone (+92)</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.phone}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-[#5C6B7A]">LTV / HTV License</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.licenseNumber || 'Not provided'}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-[#5C6B7A]">Masked CNIC Reference</p>
-              <p className="font-semibold text-[#142B3B]">
-                {currentUser?.cnicMasked || 'Not provided'}
-              </p>
-            </div>
-          </div>
+
+          <ChangePasswordCard />
         </div>
       )}
     </DashboardShell>
@@ -5061,6 +5359,7 @@ const AdminDashboardPage: React.FC = () => {
           icon: Package,
           badge: bookings.length,
         },
+        { id: 'profile', label: 'Profile & Password', icon: User },
       ]}
     >
       {activeTab === 'overview' && (
@@ -5212,6 +5511,45 @@ const AdminDashboardPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {activeTab === 'profile' && (
+        <div className="space-y-6">
+          <div className="bg-[#FAF6EC] rounded-2xl border border-[#D8CEB8] p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="font-heading font-bold text-lg text-[#142B3B]">
+                Admin Operations Profile
+              </h3>
+              <VerifiedDriverBadge status="verified" compact />
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Admin Name</p>
+                <p className="font-semibold text-[#142B3B]">
+                  Muhammad Abdullah
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Admin Email</p>
+                <p className="font-semibold text-[#142B3B]">
+                  admin@trucly.pk
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Operations Hub</p>
+                <p className="font-semibold text-[#142B3B]">Taxila</p>
+              </div>
+              <div>
+                <p className="text-xs text-[#5C6B7A]">Role</p>
+                <p className="font-semibold text-[#142B3B]">
+                  Operations Administrator
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <ChangePasswordCard />
         </div>
       )}
     </DashboardShell>
