@@ -1276,7 +1276,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
           type: 'error',
           title: 'Account not found',
           description:
-            'Try customer@trukly.pk, driver@trukly.pk, admin@trucly.pk, or register a new account.',
+            'Try customer@trukly.pk, driver@trukly.pk, or register a new account.',
         });
         return false;
       }
@@ -2050,7 +2050,7 @@ const ChangePasswordCard: React.FC = () => {
             type={showPasswords ? 'text' : 'password'}
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
-            placeholder="Starter: 1234567"
+            placeholder="Enter current password"
             className="w-full px-3.5 py-2.5 rounded-xl border border-[#D8CEB8] bg-[#FFFDF8] text-sm text-[#142B3B] focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
           />
         </div>
@@ -2080,7 +2080,7 @@ const ChangePasswordCard: React.FC = () => {
         </div>
         <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
           <p className="text-[11px] text-[#5C6B7A]">
-            Once changed from <span className="font-semibold">1234567</span>, 1-click quick role switching will require this private password.
+            Once updated, 1-click quick role switching will require your private password.
           </p>
           <button
             type="submit"
@@ -2975,7 +2975,7 @@ const AuthPage: React.FC<{
   const [showPassword, setShowPassword] = useState(false);
 
   const [loginEmail, setLoginEmail] = useState(
-    prefillLoginEmail || 'admin@trucly.pk'
+    prefillLoginEmail || 'customer@trukly.pk'
   );
   const [loginPassword, setLoginPassword] = useState('');
 
@@ -3120,7 +3120,7 @@ const AuthPage: React.FC<{
                     type={showPassword ? 'text' : 'password'}
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Enter password (starter: 1234567)"
+                    placeholder="Enter password"
                     className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-[#D8CEB8] bg-[#FFFDF8] text-sm text-[#142B3B] focus:outline-none focus:ring-2 focus:ring-[#F28C28]"
                   />
                   <button
@@ -3136,9 +3136,6 @@ const AuthPage: React.FC<{
                     )}
                   </button>
                 </div>
-                <p className="text-[11px] text-[#5C6B7A] mt-1.5">
-                  Starter password for <span className="font-semibold">admin@trucly.pk</span>, customer & driver accounts is <span className="font-semibold">1234567</span> (changeable inside Profile & Password).
-                </p>
               </div>
 
               <button
