@@ -1,0 +1,1498 @@
+import React, { useRef, useState, useCallback, useEffect } from 'react';
+import {
+  motion,
+  animate,
+  useMotionValue,
+  useSpring,
+  useTransform,
+  useMotionValueEvent,
+  useReducedMotion,
+} from 'motion/react';
+import {
+  ArrowRight,
+  RotateCcw,
+  CheckCircle2,
+  MoveRight,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+
+interface FreightShipment2DProps {
+  onExploreFleet: () => void;
+}
+
+const STAGES = [
+  {
+    id: 0,
+    num: '01',
+    label: 'Truck Arrives',
+    summary: 'Verified cargo truck pulls cleanly up to your pickup gate.',
+    target: 0.2,
+  },
+  {
+    id: 1,
+    num: '02',
+    label: 'Cargo Loaded',
+    summary: 'Secured pallets are hoisted smoothly onto the flatbed.',
+    target: 0.45,
+  },
+  {
+    id: 2,
+    num: '03',
+    label: 'Corridor Transit',
+    summary: 'Direct city-to-city dispatch along Pakistan’s highway corridor.',
+    target: 0.72,
+  },
+  {
+    id: 3,
+    num: '04',
+    label: 'Unload & Handshake',
+    summary: 'Cargo arrives safely and settles directly with zero broker fee.',
+    target: 1.0,
+  },
+] as const;
+
+// ============================================================================
+// REALISTIC WEB AUDIO SYNTHESIZER FOR FREIGHT DISPATCH PHASES
+// ============================================================================
+
+class FreightSoundEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private engineGain: GainNode | null = null;
+  private engineOsc: OscillatorNode | null = null;
+  private engineSubOsc: OscillatorNode | null = null;
+  private roadNoiseGain: GainNode | null = null;
+  private hoistGain: GainNode | null = null;
+  private hoistOsc: OscillatorNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private idleTimer: number | null = null;
+  private muted = false;
+  private lastDiscreteCueAt: Record<string, number> = {};
+
+  private createNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    const length = ctx.sampleRate * 2;
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < length; i++) {
+      const white = Math.random() * 2 - 1;
+      // Gentle pink/brownish weighting for realistic mechanical/tire wash
+      data[i] = (lastOut + 0.04 * white) / 1.04;
+      lastOut = data[i];
+    }
+    return buffer;
+  }
+
+  private ensureInit() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      return;
+    }
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return;
+
+    try {
+      const ctx = new AudioCtx();
+      const master = ctx.createGain();
+      master.gain.value = this.muted ? 0 : 0.72;
+      master.connect(ctx.destination);
+
+      const noiseBuf = this.createNoiseBuffer(ctx);
+
+      // Continuous Diesel Engine Bed (sawtooth + sub triangle through warm low-pass)
+      const engineFilter = ctx.createBiquadFilter();
+      engineFilter.type = 'lowpass';
+      engineFilter.frequency.value = 145;
+      engineFilter.Q.value = 1.6;
+
+      const engineGain = ctx.createGain();
+      engineGain.gain.value = 0;
+
+      const engineOsc = ctx.createOscillator();
+      engineOsc.type = 'sawtooth';
+      engineOsc.frequency.value = 54;
+
+      const engineSub = ctx.createOscillator();
+      engineSub.type = 'triangle';
+      engineSub.frequency.value = 27;
+
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.65;
+
+      engineOsc.connect(engineFilter);
+      engineSub.connect(subGain);
+      subGain.connect(engineFilter);
+      engineFilter.connect(engineGain);
+      engineGain.connect(master);
+
+      engineOsc.start();
+      engineSub.start();
+
+      // Continuous Asphalt / Tire Wind Wash
+      const roadNoise = ctx.createBufferSource();
+      roadNoise.buffer = noiseBuf;
+      roadNoise.loop = true;
+
+      const roadFilter = ctx.createBiquadFilter();
+      roadFilter.type = 'bandpass';
+      roadFilter.frequency.value = 340;
+      roadFilter.Q.value = 0.7;
+
+      const roadNoiseGain = ctx.createGain();
+      roadNoiseGain.gain.value = 0;
+
+      roadNoise.connect(roadFilter);
+      roadFilter.connect(roadNoiseGain);
+      roadNoiseGain.connect(master);
+      roadNoise.start();
+
+      // Continuous Gantry Hoist Motor Whir
+      const hoistFilter = ctx.createBiquadFilter();
+      hoistFilter.type = 'bandpass';
+      hoistFilter.frequency.value = 460;
+      hoistFilter.Q.value = 2.4;
+
+      const hoistGain = ctx.createGain();
+      hoistGain.gain.value = 0;
+
+      const hoistOsc = ctx.createOscillator();
+      hoistOsc.type = 'triangle';
+      hoistOsc.frequency.value = 230;
+
+      hoistOsc.connect(hoistFilter);
+      hoistFilter.connect(hoistGain);
+      hoistGain.connect(master);
+      hoistOsc.start();
+
+      this.ctx = ctx;
+      this.masterGain = master;
+      this.engineGain = engineGain;
+      this.engineOsc = engineOsc;
+      this.engineSubOsc = engineSub;
+      this.roadNoiseGain = roadNoiseGain;
+      this.hoistGain = hoistGain;
+      this.hoistOsc = hoistOsc;
+      this.noiseBuffer = noiseBuf;
+    } catch {
+      // Ignore Web Audio errors on restricted devices
+    }
+  }
+
+  public unlock() {
+    this.ensureInit();
+  }
+
+  public setMuted(mute: boolean) {
+    this.muted = mute;
+    if (this.ctx && this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(
+        mute ? 0 : 0.72,
+        this.ctx.currentTime,
+        0.04
+      );
+    }
+  }
+
+  public updateMotion(progress: number, speed: number) {
+    if (this.muted) return;
+    this.ensureInit();
+    if (!this.ctx || !this.engineGain || !this.engineOsc || !this.engineSubOsc || !this.roadNoiseGain || !this.hoistGain || !this.hoistOsc) {
+      return;
+    }
+
+    const now = this.ctx.currentTime;
+    const clampedSpeed = Math.min(1, Math.max(0, speed));
+
+    const truckDriving = progress < 0.2 || (progress >= 0.46 && progress < 0.72);
+    const hoistMoving =
+      (progress >= 0.22 && progress < 0.455) ||
+      (progress >= 0.725 && progress < 0.905);
+
+    if (truckDriving && clampedSpeed > 0.015) {
+      const targetGain = 0.08 + clampedSpeed * 0.14;
+      const baseHz = progress >= 0.46 ? 62 + clampedSpeed * 28 : 52 + clampedSpeed * 18;
+      this.engineGain.gain.setTargetAtTime(targetGain, now, 0.05);
+      this.engineOsc.frequency.setTargetAtTime(baseHz, now, 0.06);
+      this.engineSubOsc.frequency.setTargetAtTime(baseHz * 0.5, now, 0.06);
+      this.roadNoiseGain.gain.setTargetAtTime(
+        progress >= 0.46 ? 0.05 + clampedSpeed * 0.12 : 0.02 + clampedSpeed * 0.04,
+        now,
+        0.06
+      );
+    } else {
+      this.engineGain.gain.setTargetAtTime(0, now, 0.09);
+      this.roadNoiseGain.gain.setTargetAtTime(0, now, 0.08);
+    }
+
+    if (hoistMoving && clampedSpeed > 0.015) {
+      const lifting =
+        (progress >= 0.26 && progress < 0.34) ||
+        (progress >= 0.725 && progress < 0.79);
+      this.hoistGain.gain.setTargetAtTime(0.05 + clampedSpeed * 0.07, now, 0.04);
+      this.hoistOsc.frequency.setTargetAtTime(
+        lifting ? 255 + clampedSpeed * 45 : 210 + clampedSpeed * 35,
+        now,
+        0.05
+      );
+    } else {
+      this.hoistGain.gain.setTargetAtTime(0, now, 0.07);
+    }
+
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+    }
+    this.idleTimer = window.setTimeout(() => {
+      this.fadeContinuousToZero();
+    }, 140);
+  }
+
+  public fadeContinuousToZero() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.engineGain?.gain.setTargetAtTime(0, now, 0.08);
+    this.roadNoiseGain?.gain.setTargetAtTime(0, now, 0.08);
+    this.hoistGain?.gain.setTargetAtTime(0, now, 0.07);
+  }
+
+  private canTriggerCue(key: string, cooldownMs = 650): boolean {
+    const nowMs = performance.now();
+    const prev = this.lastDiscreteCueAt[key] ?? 0;
+    if (nowMs - prev < cooldownMs) return false;
+    this.lastDiscreteCueAt[key] = nowMs;
+    return true;
+  }
+
+  // Pneumatic Air-Brake Hiss ("psshhh!") when truck halts at dock
+  public playAirBrake(cueKey: string) {
+    if (this.muted || !this.canTriggerCue(cueKey, 700)) return;
+    this.ensureInit();
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2400, now);
+    hp.frequency.exponentialRampToValueAtTime(1150, now + 0.32);
+    hp.Q.value = 1.1;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.24, now + 0.025);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+
+    src.connect(hp);
+    hp.connect(gain);
+    gain.connect(this.masterGain);
+
+    src.start(now);
+    src.stop(now + 0.36);
+  }
+
+  // Heavy Timber/Steel Cargo Thud when pallet settles onto flatbed or receiving dock
+  public playCargoThud(cueKey: string) {
+    if (this.muted || !this.canTriggerCue(cueKey, 700)) return;
+    this.ensureInit();
+    if (!this.ctx || !this.masterGain) return;
+
+    const now = this.ctx.currentTime;
+
+    // Low resonant thump
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(118, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.18);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.36, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.24);
+
+    // Crisp metallic latch click
+    const latchOsc = this.ctx.createOscillator();
+    latchOsc.type = 'triangle';
+    latchOsc.frequency.setValueAtTime(520, now);
+    latchOsc.frequency.exponentialRampToValueAtTime(180, now + 0.05);
+
+    const latchGain = this.ctx.createGain();
+    latchGain.gain.setValueAtTime(0.11, now);
+    latchGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+
+    latchOsc.connect(latchGain);
+    latchGain.connect(this.masterGain);
+    latchOsc.start(now);
+    latchOsc.stop(now + 0.07);
+  }
+
+  // Warm 3-note verification chime on Driver & Customer Handshake
+  public playHandshakeChime() {
+    if (this.muted || !this.canTriggerCue('handshake', 1200)) return;
+    this.ensureInit();
+    if (!this.ctx || !this.masterGain) return;
+
+    const now = this.ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.5]; // C5, E5, G5, C6
+
+    notes.forEach((freq, idx) => {
+      if (!this.ctx || !this.masterGain) return;
+      const start = now + idx * 0.075;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, start);
+      g.gain.linearRampToValueAtTime(0.14, start + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, start + 0.48);
+
+      osc.connect(g);
+      g.connect(this.masterGain);
+      osc.start(start);
+      osc.stop(start + 0.5);
+    });
+  }
+
+  public dispose() {
+    if (this.idleTimer !== null) {
+      window.clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+  }
+}
+
+const FreightCrateGroup: React.FC = () => (
+  <g>
+    {/* Timber Pallet Base */}
+    <rect
+      x="0"
+      y="34"
+      width="68"
+      height="6"
+      rx="1.5"
+      fill="#8C5A2B"
+      stroke="#142B3B"
+      strokeWidth="1.2"
+    />
+    {/* Primary Reinforced Crate */}
+    <rect
+      x="3"
+      y="10"
+      width="38"
+      height="24"
+      rx="2"
+      fill="#D97724"
+      stroke="#142B3B"
+      strokeWidth="1.4"
+    />
+    <line x1="11" y1="10" x2="11" y2="34" stroke="#FAF6EC" strokeWidth="1.4" strokeOpacity="0.85" />
+    <line x1="33" y1="10" x2="33" y2="34" stroke="#FAF6EC" strokeWidth="1.4" strokeOpacity="0.85" />
+    <rect x="16" y="18" width="12" height="5" rx="1" fill="#142B3B" />
+
+    {/* Companion Sealed Carton */}
+    <rect
+      x="43"
+      y="15"
+      width="22"
+      height="19"
+      rx="2"
+      fill="#26845B"
+      stroke="#142B3B"
+      strokeWidth="1.4"
+    />
+    <line x1="43" y1="24" x2="65" y2="24" stroke="#FBBF24" strokeWidth="1.4" />
+
+    {/* Top Parcel */}
+    <rect
+      x="11"
+      y="0"
+      width="24"
+      height="10"
+      rx="1.5"
+      fill="#FBBF24"
+      stroke="#142B3B"
+      strokeWidth="1.2"
+    />
+  </g>
+);
+
+export const FreightShipment2D: React.FC<FreightShipment2DProps> = ({
+  onExploreFleet,
+}) => {
+  const prefersReducedMotion = useReducedMotion();
+  const swipeBarRef = useRef<HTMLDivElement>(null);
+  const pctLabelRef = useRef<HTMLSpanElement>(null);
+  const autoAnimRef = useRef<ReturnType<typeof animate> | null>(null);
+  const soundRef = useRef<FreightSoundEngine | null>(null);
+  const prevSoundStateRef = useRef<{ progress: number; time: number }>({
+    progress: 0,
+    time: 0,
+  });
+
+  // Tracks cursor glide on the main stage (no hold required!)
+  const stageGlideRef = useRef<{ lastClientX: number | null; lastClientY: number | null }>({
+    lastClientX: null,
+    lastClientY: null,
+  });
+
+  // Tracks cursor sweep on the bottom swipe bar (no hold required!)
+  const sweepSessionRef = useRef<{ armed: boolean; lastClientX: number }>({
+    armed: false,
+    lastClientX: 0,
+  });
+
+  const touchSwipeRef = useRef<{
+    active: boolean;
+    startX: number;
+    startProgress: number;
+  }>({ active: false, startX: 0, startProgress: 0 });
+
+  const rawProgress = useMotionValue(0);
+  const smoothProgress = useSpring(rawProgress, {
+    stiffness: 75,
+    damping: 22,
+    mass: 0.45,
+    restDelta: 0.0005,
+  });
+
+  const [activeStageIdx, setActiveStageIdx] = useState(0);
+  const [isComplete, setIsComplete] = useState(false);
+  const [hasSwiped, setHasSwiped] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+
+  const getSoundEngine = useCallback(() => {
+    if (!soundRef.current) {
+      soundRef.current = new FreightSoundEngine();
+    }
+    return soundRef.current;
+  }, []);
+
+  useEffect(() => {
+    const unlockOnce = () => {
+      getSoundEngine().unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true, passive: true });
+    window.addEventListener('touchstart', unlockOnce, { once: true, passive: true });
+    window.addEventListener('keydown', unlockOnce, { once: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+      soundRef.current?.dispose();
+      soundRef.current = null;
+    };
+  }, [getSoundEngine]);
+
+  const toggleSound = useCallback(() => {
+    const engine = getSoundEngine();
+    engine.unlock();
+    setIsMuted((prev) => {
+      const next = !prev;
+      engine.setMuted(next);
+      return next;
+    });
+  }, [getSoundEngine]);
+
+  const stopAutoAnim = useCallback(() => {
+    if (autoAnimRef.current) {
+      autoAnimRef.current.stop();
+      autoAnimRef.current = null;
+    }
+  }, []);
+
+  const runCompletionFrom = useCallback(
+    (fromValue: number) => {
+      getSoundEngine().unlock();
+      stopAutoAnim();
+      const clampedStart = Math.max(0, Math.min(1, fromValue));
+      rawProgress.set(clampedStart);
+      const remaining = 1 - clampedStart;
+      if (remaining <= 0.005) {
+        rawProgress.set(1);
+        return;
+      }
+      autoAnimRef.current = animate(rawProgress, 1, {
+        duration: Math.max(1.2, remaining * 4.4),
+        ease: [0.22, 1, 0.36, 1],
+      });
+    },
+    [getSoundEngine, rawProgress, stopAutoAnim]
+  );
+
+  const jumpTo = useCallback(
+    (val: number, autoCompleteAfter = false) => {
+      getSoundEngine().unlock();
+      stopAutoAnim();
+      setHasSwiped(true);
+      const clamped = Math.max(0, Math.min(1, val));
+      rawProgress.set(clamped);
+      if (autoCompleteAfter && clamped < 1) {
+        runCompletionFrom(clamped);
+      }
+    },
+    [getSoundEngine, rawProgress, runCompletionFrom, stopAutoAnim]
+  );
+
+  const handleReset = useCallback(() => {
+    stopAutoAnim();
+    soundRef.current?.fadeContinuousToZero();
+    sweepSessionRef.current.armed = false;
+    stageGlideRef.current = { lastClientX: null, lastClientY: null };
+    prevSoundStateRef.current = { progress: 0, time: performance.now() };
+    rawProgress.set(0);
+    setActiveStageIdx(0);
+    setIsComplete(false);
+  }, [rawProgress, stopAutoAnim]);
+
+  useMotionValueEvent(smoothProgress, 'change', (v) => {
+    const clamped = Math.max(0, Math.min(1, v));
+    if (pctLabelRef.current) {
+      pctLabelRef.current.textContent = `${Math.round(clamped * 100)}%`;
+    }
+    const nextStage =
+      clamped < 0.24 ? 0 : clamped < 0.48 ? 1 : clamped < 0.74 ? 2 : 3;
+    setActiveStageIdx((prev) => (prev === nextStage ? prev : nextStage));
+    const done = clamped >= 0.94;
+    setIsComplete((prev) => (prev === done ? prev : done));
+
+    // Synchronize accurate physical audio cues to smoothed motion
+    const now = performance.now();
+    const prev = prevSoundStateRef.current;
+    const dt = Math.max(0.008, (now - prev.time) / 1000);
+    const velocity = Math.abs(clamped - prev.progress) / dt;
+    const movingForward = clamped > prev.progress;
+
+    const engine = soundRef.current;
+    if (engine) {
+      engine.updateMotion(clamped, Math.min(1, velocity * 1.45));
+
+      if (movingForward) {
+        if (prev.progress < 0.195 && clamped >= 0.195) {
+          engine.playAirBrake('pickup-brake');
+        }
+        if (prev.progress < 0.445 && clamped >= 0.445) {
+          engine.playCargoThud('load-thud');
+        }
+        if (prev.progress < 0.715 && clamped >= 0.715) {
+          engine.playAirBrake('dest-brake');
+        }
+        if (prev.progress < 0.88 && clamped >= 0.88) {
+          engine.playCargoThud('unload-thud');
+        }
+        if (prev.progress < 0.935 && clamped >= 0.935) {
+          engine.playHandshakeChime();
+        }
+      }
+    }
+
+    prevSoundStateRef.current = { progress: clamped, time: now };
+  });
+
+  // 1. Direct Left-to-Right Pointer Glide Anywhere Across the 2D Corridor (NO hold required!)
+  const handleStagePointerEnter = (e: React.PointerEvent<HTMLDivElement>) => {
+    stageGlideRef.current = { lastClientX: e.clientX, lastClientY: e.clientY };
+  };
+
+  const handleStagePointerLeave = () => {
+    stageGlideRef.current = { lastClientX: null, lastClientY: null };
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Only process mouse/pen hover sweeps here; touch is handled cleanly by touch events
+    if (e.pointerType === 'touch') return;
+    if (stageGlideRef.current.lastClientX === null || stageGlideRef.current.lastClientY === null) {
+      stageGlideRef.current = { lastClientX: e.clientX, lastClientY: e.clientY };
+      return;
+    }
+
+    const dx = e.clientX - stageGlideRef.current.lastClientX;
+    const dy = e.clientY - stageGlideRef.current.lastClientY;
+    stageGlideRef.current = { lastClientX: e.clientX, lastClientY: e.clientY };
+
+    // Only advance when clearly swiping left -> right (no accidental activation while scrolling vertically)
+    if (dx > 1.5 && Math.abs(dx) > Math.abs(dy) * 0.9) {
+      getSoundEngine().unlock();
+      stopAutoAnim();
+      setHasSwiped(true);
+      const span = Math.max(280, e.currentTarget.clientWidth * 0.62);
+      const next = Math.max(0, Math.min(1, rawProgress.get() + dx / span));
+      rawProgress.set(next);
+    }
+  };
+
+  // 2. Trackpad / Horizontal Wheel Swipe (NO click-and-hold required!)
+  const handleWheelSwipe = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 2) {
+      getSoundEngine().unlock();
+      stopAutoAnim();
+      setHasSwiped(true);
+      const next = Math.max(0, Math.min(1, rawProgress.get() + e.deltaX * 0.0024));
+      rawProgress.set(next);
+      if (e.deltaX > 18 && next > 0.22 && next < 0.95) {
+        runCompletionFrom(next);
+      }
+    }
+  };
+
+  // 3. Touch Swipe on Stage (natural single-finger left -> right swipe)
+  const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length !== 1) return;
+    getSoundEngine().unlock();
+    stopAutoAnim();
+    touchSwipeRef.current = {
+      active: true,
+      startX: e.touches[0].clientX,
+      startProgress: rawProgress.get(),
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!touchSwipeRef.current.active || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - touchSwipeRef.current.startX;
+    if (Math.abs(dx) > 8) {
+      setHasSwiped(true);
+      const span = Math.max(200, e.currentTarget.clientWidth * 0.55);
+      rawProgress.set(
+        Math.max(0, Math.min(1, touchSwipeRef.current.startProgress + dx / span))
+      );
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (!touchSwipeRef.current.active) return;
+    touchSwipeRef.current.active = false;
+    const endX = e.changedTouches[0]?.clientX ?? touchSwipeRef.current.startX;
+    const dx = endX - touchSwipeRef.current.startX;
+    if (dx > 28 && rawProgress.get() < 0.98) {
+      runCompletionFrom(rawProgress.get());
+    }
+  };
+
+  // 4. No-Hold Pointer Sweep Across the Bottom Swipe Bar
+  const handleSwipeBarPointerEnter = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+    sweepSessionRef.current = {
+      armed: relX <= 0.65 || rawProgress.get() > 0.02,
+      lastClientX: e.clientX,
+    };
+  };
+
+  const handleSwipeBarPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(
+      0,
+      Math.min(1, (e.clientX - rect.left - 24) / Math.max(1, rect.width - 48))
+    );
+    const dx = e.clientX - sweepSessionRef.current.lastClientX;
+    sweepSessionRef.current.lastClientX = e.clientX;
+
+    if (!sweepSessionRef.current.armed && dx > 1.5 && ratio <= 0.8) {
+      sweepSessionRef.current.armed = true;
+    }
+
+    if (e.buttons === 1 || (sweepSessionRef.current.armed && dx >= 0)) {
+      getSoundEngine().unlock();
+      stopAutoAnim();
+      setHasSwiped(true);
+      rawProgress.set(ratio);
+      if (ratio >= 0.65 && e.buttons === 0) {
+        sweepSessionRef.current.armed = false;
+        runCompletionFrom(ratio);
+      }
+    }
+  };
+
+  const handleSwipeBarClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const ratio = Math.max(
+      0,
+      Math.min(1, (e.clientX - rect.left - 24) / Math.max(1, rect.width - 48))
+    );
+    jumpTo(ratio, ratio > 0.15);
+  };
+
+  // ================= COMPOSITOR-ONLY MOTION TRANSFORMS =================
+  const truckX = useTransform(
+    smoothProgress,
+    [0, 0.2, 0.46, 0.72, 1],
+    [-220, 248, 248, 578, 578]
+  );
+  const truckBodyY = useTransform(
+    smoothProgress,
+    [0.37, 0.42, 0.46, 0.73, 0.77, 0.81],
+    [0, 3.2, 0, 0, -2.5, 0]
+  );
+  const wheelRotate = useTransform(
+    smoothProgress,
+    [0, 0.2, 0.46, 0.72, 1],
+    [0, 560, 560, 1280, 1280]
+  );
+  const roadDashX = useTransform(smoothProgress, [0.46, 0.72], [0, -78]);
+
+  const pickupTrolleyX = useTransform(
+    smoothProgress,
+    [0, 0.22, 0.32, 0.41, 0.46],
+    [0, 0, 0, 108, 108]
+  );
+  const pickupCableScaleY = useTransform(
+    smoothProgress,
+    [0, 0.22, 0.27, 0.33, 0.41, 0.45],
+    [0.45, 0.45, 1.0, 0.52, 0.52, 0.72]
+  );
+
+  const pickupCrateX = useTransform(
+    smoothProgress,
+    [0, 0.27, 0.33, 0.41, 0.45],
+    [0, 0, 0, 108, 108]
+  );
+  const pickupCrateY = useTransform(
+    smoothProgress,
+    [0, 0.27, 0.33, 0.41, 0.45],
+    [0, 0, -48, -48, -30]
+  );
+  const pickupCrateOpacity = useTransform(
+    smoothProgress,
+    [0, 0.445, 0.46],
+    [1, 1, 0]
+  );
+
+  const onboardCrateOpacity = useTransform(
+    smoothProgress,
+    [0.44, 0.46, 0.725, 0.745],
+    [0, 1, 1, 0]
+  );
+
+  const destTrolleyX = useTransform(
+    smoothProgress,
+    [0.72, 0.78, 0.85, 0.91],
+    [0, 0, 200, 200]
+  );
+  const destCableScaleY = useTransform(
+    smoothProgress,
+    [0.72, 0.75, 0.79, 0.85, 0.88, 0.93],
+    [0.45, 0.72, 0.5, 0.5, 1.0, 0.45]
+  );
+
+  const unloadCrateX = useTransform(
+    smoothProgress,
+    [0.725, 0.79, 0.85, 1],
+    [0, 0, 200, 200]
+  );
+  const unloadCrateY = useTransform(
+    smoothProgress,
+    [0.725, 0.78, 0.85, 0.88, 1],
+    [0, -46, -46, 30, 30]
+  );
+  const unloadCrateOpacity = useTransform(
+    smoothProgress,
+    [0.72, 0.74, 1],
+    [0, 1, 1]
+  );
+
+  const figuresOpacity = useTransform(smoothProgress, [0.8, 0.86], [0, 1]);
+  const driverApproachX = useTransform(smoothProgress, [0.82, 0.92], [-44, 0]);
+  const customerApproachX = useTransform(smoothProgress, [0.82, 0.92], [44, 0]);
+  const handshakeHaloScale = useTransform(
+    smoothProgress,
+    [0.9, 0.96, 1],
+    [0.5, 1.08, 1]
+  );
+  const handshakeHaloOpacity = useTransform(
+    smoothProgress,
+    [0.9, 0.95, 1],
+    [0, 1, 1]
+  );
+  const settlementBadgeY = useTransform(smoothProgress, [0.91, 0.97], [12, 0]);
+  const settlementBadgeOpacity = useTransform(
+    smoothProgress,
+    [0.91, 0.96],
+    [0, 1]
+  );
+
+  const trackFillScaleX = useTransform(smoothProgress, [0, 1], [0.02, 1]);
+  const knobPercent = useTransform(smoothProgress, [0, 1], ['0%', 'calc(100% - 48px)']);
+
+  const activeStage = STAGES[activeStageIdx];
+
+  return (
+    <section
+      id="help-send-shipment"
+      className="py-16 lg:py-20 bg-[#142B3B] text-[#FAF6EC] border-t border-[#FBBF24]/25"
+    >
+      <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-widest text-[#FBBF24]">
+              Interactive Dispatch Transition
+            </p>
+            <h2 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#FAF6EC] mt-1">
+              Help Us Send the Shipment
+            </h2>
+            <p className="text-sm text-slate-300 mt-2 max-w-2xl">
+              Swipe left to right anywhere across the scene or glide across the
+              swipe bar below—no holding required—to drive the truck, loading,
+              transit, unloading, and direct handshake.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-xl bg-[#0E202D] border border-white/15">
+              {STAGES.map((stage, idx) => {
+                const active = activeStageIdx === idx;
+                return (
+                  <button
+                    key={stage.id}
+                    type="button"
+                    onClick={() => jumpTo(stage.target, false)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-[#F28C28] text-white shadow-sm'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    <span className="mr-1 opacity-80">{stage.num}</span>
+                    {stage.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={toggleSound}
+              aria-label={isMuted ? 'Unmute dispatch sounds' : 'Mute dispatch sounds'}
+              className="px-3 py-2 rounded-xl bg-[#0E202D] border border-white/15 hover:border-[#FBBF24]/50 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 transition shrink-0"
+            >
+              {isMuted ? (
+                <>
+                  <VolumeX className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Sound Off</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="w-3.5 h-3.5 text-[#FBBF24]" />
+                  <span>Sound On</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Interactive 2D Highway Corridor Stage */}
+        <div
+          onPointerEnter={handleStagePointerEnter}
+          onPointerLeave={handleStagePointerLeave}
+          onPointerMove={handleStagePointerMove}
+          onWheel={handleWheelSwipe}
+          onTouchStart={handleTouchStart}
+          onTouchMove={handleTouchMove}
+          onTouchEnd={handleTouchEnd}
+          className="relative rounded-2xl overflow-hidden border-2 border-[#FBBF24]/35 bg-[#102433] shadow-2xl select-none cursor-ew-resize"
+        >
+          {/* Top-Left Stage Status */}
+          <div className="pointer-events-none absolute top-4 left-4 z-10 px-3.5 py-2 rounded-xl bg-[#0D1E2B]/90 border border-white/15 text-xs shadow-lg">
+            <span className="font-bold text-[#FBBF24] mr-2">
+              {activeStage.num}. {activeStage.label}
+            </span>
+            <span className="text-slate-200 hidden sm:inline">
+              {activeStage.summary}
+            </span>
+          </div>
+
+          {/* Swipe Hint Overlay (disappears smoothly on first swipe) */}
+          {!hasSwiped && (
+            <div className="pointer-events-none absolute top-4 right-4 z-10 px-4 py-2 rounded-xl bg-[#F28C28] text-white text-xs font-semibold shadow-lg inline-flex items-center gap-2">
+              <MoveRight className="w-4 h-4" />
+              <span>Swipe Left → Right to Load &amp; Send</span>
+            </div>
+          )}
+
+          {/* Crisp Architectural 2D Corridor Scene */}
+          <svg
+            viewBox="0 0 1120 340"
+            className="w-full h-auto block"
+            role="img"
+            aria-label="Interactive 2D Trukly dispatch animation showing truck arrival, gantry loading, corridor transit, unloading, and direct driver-customer handshake"
+          >
+            <defs>
+              <linearGradient id="sky2d" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#0F2333" />
+                <stop offset="68%" stopColor="#1A3A50" />
+                <stop offset="100%" stopColor="#2C5269" />
+              </linearGradient>
+              <linearGradient id="dawnGlow2d" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.22" />
+                <stop offset="100%" stopColor="#F28C28" stopOpacity="0" />
+              </linearGradient>
+              <linearGradient id="beam2d" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor="#FBBF24" stopOpacity="0.4" />
+                <stop offset="100%" stopColor="#FBBF24" stopOpacity="0" />
+              </linearGradient>
+            </defs>
+
+            {/* Sky & Distant Horizon */}
+            <rect x="0" y="0" width="1120" height="254" fill="url(#sky2d)" />
+            <ellipse cx="560" cy="240" rx="480" ry="110" fill="url(#dawnGlow2d)" />
+
+            {/* Layered Salt-Range / Margalla Mountain Silhouette */}
+            <path
+              d="M0 254 L0 212 L135 178 L270 214 L425 166 L560 206 L705 170 L840 212 L975 174 L1120 202 L1120 254 Z"
+              fill="#122838"
+              fillOpacity="0.86"
+            />
+            <path
+              d="M0 254 L0 226 L190 198 L360 228 L525 194 L680 224 L845 196 L1010 226 L1120 206 L1120 254 Z"
+              fill="#0D1F2D"
+              fillOpacity="0.78"
+            />
+
+            {/* Highway Corridor Sign */}
+            <g transform="translate(504, 198)">
+              <rect x="27" y="24" width="4" height="32" fill="#64748B" />
+              <rect
+                x="0"
+                y="0"
+                width="58"
+                height="24"
+                rx="3"
+                fill="#26845B"
+                stroke="#FAF6EC"
+                strokeWidth="1.3"
+              />
+              <text
+                x="29"
+                y="15"
+                textAnchor="middle"
+                fill="#FAF6EC"
+                fontSize="8.5"
+                fontWeight="700"
+                letterSpacing="0.6"
+              >
+                GT ROAD
+              </text>
+            </g>
+
+            {/* Asphalt Highway & Curbs */}
+            <rect x="0" y="254" width="1120" height="48" fill="#1E2C3A" />
+            <rect x="0" y="302" width="1120" height="38" fill="#14202B" />
+            <line x1="0" y1="254" x2="1120" y2="254" stroke="#64748B" strokeWidth="2" />
+            <line x1="0" y1="302" x2="1120" y2="302" stroke="#334155" strokeWidth="1.5" />
+
+            <motion.g style={prefersReducedMotion ? undefined : { x: roadDashX }}>
+              {Array.from({ length: 18 }).map((_, i) => (
+                <rect
+                  key={i}
+                  x={i * 76 - 30}
+                  y="276"
+                  width="38"
+                  height="3.5"
+                  rx="1.5"
+                  fill="#FBBF24"
+                  fillOpacity="0.75"
+                />
+              ))}
+            </motion.g>
+
+            {/* ================= LEFT: PICKUP TERMINAL & GANTRY HOIST ================= */}
+            <g>
+              <rect
+                x="38"
+                y="128"
+                width="148"
+                height="126"
+                rx="3"
+                fill="#EAE2D0"
+                stroke="#142B3B"
+                strokeWidth="2"
+              />
+              <rect x="34" y="124" width="156" height="14" rx="2" fill="#142B3B" />
+              <rect x="38" y="138" width="148" height="7" fill="#F28C28" />
+              <rect x="58" y="154" width="108" height="17" rx="2.5" fill="#142B3B" />
+              <text
+                x="112"
+                y="165.5"
+                textAnchor="middle"
+                fill="#FBBF24"
+                fontSize="8"
+                fontWeight="700"
+                letterSpacing="0.8"
+              >
+                PICKUP TERMINAL
+              </text>
+              <rect x="70" y="182" width="84" height="72" rx="2" fill="#1A3245" />
+              <rect
+                x="164"
+                y="244"
+                width="84"
+                height="10"
+                rx="1.5"
+                fill="#CFC5B0"
+                stroke="#142B3B"
+                strokeWidth="1.2"
+              />
+
+              <rect x="196" y="116" width="5" height="128" fill="#E6A119" />
+              <rect x="322" y="116" width="5" height="138" fill="#E6A119" />
+              <rect x="184" y="110" width="154" height="8" rx="2" fill="#142B3B" stroke="#E6A119" strokeWidth="1.2" />
+
+              <motion.g
+                transform="translate(206, 118)"
+                style={prefersReducedMotion ? undefined : { x: pickupTrolleyX }}
+              >
+                <rect x="-12" y="-3" width="24" height="9" rx="2" fill="#F28C28" stroke="#142B3B" strokeWidth="1.2" />
+                <motion.rect
+                  x="-1.5"
+                  y="6"
+                  width="3"
+                  height="80"
+                  fill="#CBD5E1"
+                  style={
+                    prefersReducedMotion
+                      ? undefined
+                      : { scaleY: pickupCableScaleY, transformOrigin: 'top' }
+                  }
+                />
+              </motion.g>
+            </g>
+
+            {/* ================= RIGHT: DESTINATION WAREHOUSE & GANTRY ================= */}
+            <g>
+              <rect
+                x="798"
+                y="244"
+                width="92"
+                height="10"
+                rx="1.5"
+                fill="#CFC5B0"
+                stroke="#142B3B"
+                strokeWidth="1.2"
+              />
+              <rect
+                x="912"
+                y="124"
+                width="172"
+                height="130"
+                rx="3"
+                fill="#EAE2D0"
+                stroke="#142B3B"
+                strokeWidth="2"
+              />
+              <rect x="906" y="120" width="184" height="14" rx="2" fill="#142B3B" />
+              <rect x="912" y="134" width="172" height="7" fill="#26845B" />
+              <rect x="938" y="150" width="120" height="17" rx="2.5" fill="#142B3B" />
+              <text
+                x="998"
+                y="161.5"
+                textAnchor="middle"
+                fill="#FAF6EC"
+                fontSize="8"
+                fontWeight="700"
+                letterSpacing="0.8"
+              >
+                DESTINATION DOCK
+              </text>
+              <rect x="976" y="180" width="76" height="74" rx="2" fill="#1A3245" />
+
+              <rect x="632" y="116" width="5" height="138" fill="#E6A119" />
+              <rect x="852" y="116" width="5" height="128" fill="#E6A119" />
+              <rect x="622" y="110" width="244" height="8" rx="2" fill="#142B3B" stroke="#E6A119" strokeWidth="1.2" />
+
+              <motion.g
+                transform="translate(644, 118)"
+                style={prefersReducedMotion ? undefined : { x: destTrolleyX }}
+              >
+                <rect x="-12" y="-3" width="24" height="9" rx="2" fill="#26845B" stroke="#142B3B" strokeWidth="1.2" />
+                <motion.rect
+                  x="-1.5"
+                  y="6"
+                  width="3"
+                  height="80"
+                  fill="#CBD5E1"
+                  style={
+                    prefersReducedMotion
+                      ? undefined
+                      : { scaleY: destCableScaleY, transformOrigin: 'top' }
+                  }
+                />
+              </motion.g>
+            </g>
+
+            {/* ================= LOADING CRATE AT PICKUP ================= */}
+            <g transform="translate(172, 204)">
+              <motion.g
+                style={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        x: pickupCrateX,
+                        y: pickupCrateY,
+                        opacity: pickupCrateOpacity,
+                      }
+                }
+              >
+                <FreightCrateGroup />
+              </motion.g>
+            </g>
+
+            {/* ================= COMMERCIAL CARGO TRUCK ================= */}
+            <motion.g
+              style={
+                prefersReducedMotion
+                  ? { x: 248 }
+                  : { x: truckX, y: truckBodyY }
+              }
+            >
+              <ellipse cx="106" cy="255" rx="96" ry="4.5" fill="#08131C" fillOpacity="0.65" />
+              <polygon points="200,202 292,184 292,232 200,218" fill="url(#beam2d)" />
+              <rect x="12" y="216" width="120" height="11" rx="2" fill="#1A2633" />
+
+              <rect
+                x="14"
+                y="194"
+                width="116"
+                height="22"
+                rx="2"
+                fill="#FAF6EC"
+                stroke="#142B3B"
+                strokeWidth="1.5"
+              />
+              <rect x="20" y="199" width="23" height="12" rx="1.5" fill="#F28C28" />
+              <rect x="48" y="199" width="23" height="12" rx="1.5" fill="#26845B" />
+              <rect x="76" y="199" width="23" height="12" rx="1.5" fill="#FBBF24" />
+              <rect x="104" y="199" width="20" height="12" rx="1.5" fill="#142B3B" />
+
+              <rect x="14" y="178" width="4" height="18" fill="#142B3B" />
+              <rect x="126" y="178" width="4" height="18" fill="#142B3B" />
+              <line x1="16" y1="182" x2="128" y2="182" stroke="#FBBF24" strokeWidth="2.2" />
+
+              <g transform="translate(32, 174)">
+                <motion.g
+                  style={
+                    prefersReducedMotion
+                      ? undefined
+                      : { opacity: onboardCrateOpacity }
+                  }
+                >
+                  <FreightCrateGroup />
+                </motion.g>
+              </g>
+
+              <path
+                d="M132 158 L178 158 L199 188 L199 227 L132 227 Z"
+                fill="#FAF6EC"
+                stroke="#142B3B"
+                strokeWidth="1.8"
+              />
+              <path
+                d="M130 158 L146 146 L162 152 L177 146 L186 158 Z"
+                fill="#F28C28"
+                stroke="#142B3B"
+                strokeWidth="1.4"
+              />
+              <path
+                d="M144 166 L174 166 L190 188 L144 188 Z"
+                fill="#1D3D53"
+                stroke="#142B3B"
+                strokeWidth="1.3"
+              />
+              <rect x="134" y="194" width="63" height="13" fill="#26845B" />
+              <rect x="134" y="207" width="63" height="5" fill="#FBBF24" />
+              <rect x="193" y="204" width="7" height="9" rx="1.5" fill="#FBBF24" />
+              <rect
+                x="189"
+                y="219"
+                width="14"
+                height="8"
+                rx="1.5"
+                fill="#F28C28"
+                stroke="#142B3B"
+                strokeWidth="1.2"
+              />
+
+              <g transform="translate(48, 240)">
+                <motion.g style={prefersReducedMotion ? undefined : { rotate: wheelRotate }}>
+                  <circle cx="0" cy="0" r="14.5" fill="#111827" stroke="#475569" strokeWidth="2" />
+                  <circle cx="0" cy="0" r="8" fill="#E2E8F0" />
+                  <circle cx="0" cy="0" r="3" fill="#F28C28" />
+                  <line x1="-8" y1="0" x2="8" y2="0" stroke="#142B3B" strokeWidth="1.5" />
+                  <line x1="0" y1="-8" x2="0" y2="8" stroke="#142B3B" strokeWidth="1.5" />
+                </motion.g>
+              </g>
+
+              <g transform="translate(166, 240)">
+                <motion.g style={prefersReducedMotion ? undefined : { rotate: wheelRotate }}>
+                  <circle cx="0" cy="0" r="14.5" fill="#111827" stroke="#475569" strokeWidth="2" />
+                  <circle cx="0" cy="0" r="8" fill="#E2E8F0" />
+                  <circle cx="0" cy="0" r="3" fill="#26845B" />
+                  <line x1="-8" y1="0" x2="8" y2="0" stroke="#142B3B" strokeWidth="1.5" />
+                  <line x1="0" y1="-8" x2="0" y2="8" stroke="#142B3B" strokeWidth="1.5" />
+                </motion.g>
+              </g>
+            </motion.g>
+
+            {/* ================= UNLOADING CRATE AT DESTINATION ================= */}
+            <g transform="translate(610, 174)">
+              <motion.g
+                style={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        x: unloadCrateX,
+                        y: unloadCrateY,
+                        opacity: unloadCrateOpacity,
+                      }
+                }
+              >
+                <FreightCrateGroup />
+              </motion.g>
+            </g>
+
+            {/* ================= DRIVER & CUSTOMER HANDSHAKE FINALE ================= */}
+            <motion.g
+              style={
+                prefersReducedMotion
+                  ? { opacity: 1 }
+                  : { opacity: figuresOpacity }
+              }
+            >
+              <motion.g
+                transform="translate(938, 206)"
+                style={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        scale: handshakeHaloScale,
+                        opacity: handshakeHaloOpacity,
+                      }
+                }
+              >
+                <circle
+                  cx="0"
+                  cy="0"
+                  r="33"
+                  fill="#FBBF24"
+                  fillOpacity="0.16"
+                  stroke="#FBBF24"
+                  strokeOpacity="0.6"
+                  strokeWidth="1.5"
+                  strokeDasharray="4 4"
+                />
+              </motion.g>
+
+              <motion.g
+                style={prefersReducedMotion ? undefined : { x: driverApproachX }}
+              >
+                <rect x="911" y="226" width="5.5" height="28" rx="2.5" fill="#0F172A" />
+                <rect x="918.5" y="226" width="5.5" height="28" rx="2.5" fill="#1E293B" />
+                <rect
+                  x="908"
+                  y="196"
+                  width="19"
+                  height="32"
+                  rx="5"
+                  fill="#F28C28"
+                  stroke="#142B3B"
+                  strokeWidth="1.3"
+                />
+                <circle cx="917.5" cy="184" r="8" fill="#E8B894" />
+                <path d="M909 182 Q917.5 174 926 182 L929 183 L909 183 Z" fill="#142B3B" />
+                <path d="M924 205 L938 211" stroke="#E8B894" strokeWidth="4.2" strokeLinecap="round" />
+              </motion.g>
+
+              <motion.g
+                style={prefersReducedMotion ? undefined : { x: customerApproachX }}
+              >
+                <rect x="952" y="226" width="5.5" height="28" rx="2.5" fill="#1E293B" />
+                <rect x="959.5" y="226" width="5.5" height="28" rx="2.5" fill="#0F172A" />
+                <rect
+                  x="949"
+                  y="196"
+                  width="19"
+                  height="32"
+                  rx="5"
+                  fill="#26845B"
+                  stroke="#142B3B"
+                  strokeWidth="1.3"
+                />
+                <circle cx="958.5" cy="184" r="8" fill="#E0AE88" />
+                <path d="M951 181 Q958.5 174 966 181 Z" fill="#1E293B" />
+                <path d="M952 205 L938 211" stroke="#E0AE88" strokeWidth="4.2" strokeLinecap="round" />
+              </motion.g>
+
+              <motion.g
+                transform="translate(938, 211)"
+                style={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        scale: handshakeHaloScale,
+                        opacity: handshakeHaloOpacity,
+                      }
+                }
+              >
+                <circle cx="0" cy="0" r="8.5" fill="#FBBF24" stroke="#142B3B" strokeWidth="1.5" />
+                <path
+                  d="M-3.5 0 L-1 2.5 L4 -2.5"
+                  fill="none"
+                  stroke="#142B3B"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </motion.g>
+
+              <motion.g
+                transform="translate(938, 136)"
+                style={
+                  prefersReducedMotion
+                    ? undefined
+                    : {
+                        y: settlementBadgeY,
+                        opacity: settlementBadgeOpacity,
+                      }
+                }
+              >
+                <rect
+                  x="-70"
+                  y="-15"
+                  width="140"
+                  height="28"
+                  rx="7"
+                  fill="#FAF6EC"
+                  stroke="#26845B"
+                  strokeWidth="1.8"
+                />
+                <circle cx="-51" cy="-1" r="6" fill="#26845B" />
+                <path
+                  d="M-54 -1 L-52 1.5 L-48 -3"
+                  fill="none"
+                  stroke="#FAF6EC"
+                  strokeWidth="1.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+                <text
+                  x="9"
+                  y="2.5"
+                  textAnchor="middle"
+                  fill="#142B3B"
+                  fontSize="10"
+                  fontWeight="700"
+                >
+                  Delivered &amp; Settled
+                </text>
+              </motion.g>
+            </motion.g>
+          </svg>
+
+          {/* Completion CTA Strip when Handshake Finishes */}
+          {isComplete && (
+            <div className="bg-[#FAF6EC] text-[#142B3B] border-t-2 border-[#26845B] px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <CheckCircle2 className="w-5 h-5 text-[#26845B] shrink-0" />
+                <span className="font-heading text-sm font-extrabold">
+                  Shipment Delivered &amp; Settled Directly — Zero Broker Fee
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onExploreFleet}
+                className="px-4 py-2 rounded-xl bg-[#F28C28] hover:bg-[#dc7a18] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                Find Your Cargo Truck
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* No-Hold Swipe Strip */}
+          <div className="bg-[#0D1E2B] border-t border-white/15 px-4 sm:px-6 py-4 flex flex-col sm:flex-row items-center gap-4">
+            <div className="flex-1 w-full">
+              <div className="flex items-center justify-between text-xs text-slate-300 mb-2">
+                <span className="font-semibold text-[#FAF6EC]">
+                  Swipe Left → Right · Help Us Send the Shipment
+                </span>
+                <span
+                  ref={pctLabelRef}
+                  className="font-mono tabular-nums text-[#FBBF24]"
+                >
+                  0%
+                </span>
+              </div>
+
+              <div
+                ref={swipeBarRef}
+                onPointerEnter={handleSwipeBarPointerEnter}
+                onPointerMove={handleSwipeBarPointerMove}
+                onClick={handleSwipeBarClick}
+                role="slider"
+                aria-label="Swipe left to right to advance the shipment transition"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(rawProgress.get() * 100)}
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') jumpTo(rawProgress.get() + 0.12);
+                  if (e.key === 'ArrowLeft') jumpTo(rawProgress.get() - 0.12);
+                }}
+                className="relative h-10 rounded-xl bg-[#1A3347] border border-white/15 cursor-ew-resize overflow-hidden flex items-center"
+              >
+                <motion.div
+                  style={{ scaleX: trackFillScaleX }}
+                  className="absolute inset-0 origin-left bg-gradient-to-r from-[#F28C28]/45 via-[#FBBF24]/35 to-[#26845B]/55 pointer-events-none"
+                />
+
+                <span className="relative z-10 w-full text-center text-xs font-semibold text-slate-200 pointer-events-none">
+                  Swipe left → right anywhere above or glide here (no hold needed)
+                </span>
+
+                <motion.div
+                  style={{ left: knobPercent }}
+                  className="absolute top-1 bottom-1 w-12 rounded-lg bg-[#F28C28] shadow-lg flex items-center justify-center text-white pointer-events-none"
+                >
+                  <MoveRight className="w-4 h-4" />
+                </motion.div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => runCompletionFrom(rawProgress.get() >= 0.96 ? 0 : rawProgress.get())}
+                className="px-4 py-2.5 rounded-xl bg-[#F28C28] hover:bg-[#dc7a18] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                Send Shipment
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition whitespace-nowrap"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
