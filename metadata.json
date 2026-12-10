@@ -1,0 +1,6 @@
+{
+  "name": "Trukly",
+  "description": "The Right Ride for Every Load — Pakistani digital logistics marketplace connecting businesses and households with verified small cargo vehicle owner-operators.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
