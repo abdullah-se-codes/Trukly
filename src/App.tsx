@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useCallback,
 } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   Truck,
   ShieldCheck,
@@ -5617,10 +5618,166 @@ const TruklyRouterView: React.FC = () => {
   return <LandingPage />;
 };
 
+const TruklySplashLoader: React.FC<{
+  visible: boolean;
+  onSkip: () => void;
+}> = ({ visible, onSkip }) => {
+  const [phase, setPhase] = useState(0);
+
+  useEffect(() => {
+    if (!visible) return;
+    const t = setTimeout(() => setPhase(1), 850);
+    return () => clearTimeout(t);
+  }, [visible]);
+
+  return (
+    <AnimatePresence>
+      {visible && (
+        <motion.div
+          key="trukly-splash"
+          initial={{ opacity: 1 }}
+          exit={{ opacity: 0, transition: { duration: 0.42, ease: 'easeOut' } }}
+          className="fixed inset-0 z-50 bg-[#142B3B] flex flex-col justify-between overflow-hidden select-none"
+          role="status"
+          aria-label="Loading Trukly"
+        >
+          <PakistaniTruckArtBackdrop variant="hero" />
+          <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_50%_48%,rgba(20,43,59,0.58)_0%,rgba(15,32,45,0.88)_72%,rgba(11,25,36,0.96)_100%)]" />
+
+          <div className="relative z-10">
+            <TruckArtBorderStrip />
+          </div>
+
+          <div className="relative z-10 flex-1 flex items-center justify-center px-4">
+            <motion.div
+              initial={{ opacity: 0, y: 14, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ duration: 0.45, ease: 'easeOut' }}
+              className="w-full max-w-md rounded-2xl bg-[#142B3B]/90 backdrop-blur-md border border-[#FBBF24]/35 p-7 sm:p-8 shadow-2xl text-center"
+            >
+              {/* Animated Crest */}
+              <div className="relative mx-auto w-20 h-20 flex items-center justify-center mb-4">
+                <motion.div
+                  animate={{ rotate: 360 }}
+                  transition={{ duration: 14, repeat: Infinity, ease: 'linear' }}
+                  className="absolute inset-0 rounded-full border border-dashed border-[#FBBF24]/45"
+                />
+                <motion.svg
+                  width="58"
+                  height="58"
+                  viewBox="0 0 44 44"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  initial={{ scale: 0.8 }}
+                  animate={{ scale: [0.95, 1.03, 1] }}
+                  transition={{ duration: 0.9, ease: 'easeOut' }}
+                >
+                  <path
+                    d="M14 2H30L42 14V30L30 42H14L2 30V14L14 2Z"
+                    fill="#FAF6EC"
+                  />
+                  <path
+                    d="M15.2 4.5H28.8L39.5 15.2V28.8L28.8 39.5H15.2L4.5 28.8V15.2L15.2 4.5Z"
+                    stroke="#FBBF24"
+                    strokeWidth="1.25"
+                    strokeOpacity="0.9"
+                  />
+                  <path
+                    d="M11 16H24.5L32.5 22L24.5 28H11L17.5 22L11 16Z"
+                    fill="#F28C28"
+                  />
+                  <path
+                    d="M18.5 13H26.5L35 22L26.5 31H18.5L26 22L18.5 13Z"
+                    fill="#26845B"
+                    fillOpacity="0.94"
+                  />
+                  <path
+                    d="M22 8.5L23.8 11.2L22 13.9L20.2 11.2L22 8.5Z"
+                    fill="#FBBF24"
+                  />
+                  <path
+                    d="M22 30.1L23.8 32.8L22 35.5L20.2 32.8L22 30.1Z"
+                    fill="#FBBF24"
+                  />
+                </motion.svg>
+              </div>
+
+              <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#FAF6EC]">
+                Truk<span className="text-[#F28C28]">ly</span>
+              </h1>
+              <p className="text-xs font-semibold tracking-wider uppercase text-[#FBBF24] mt-1">
+                The Right Ride for Every Load
+              </p>
+
+              {/* Animated Route Corridor */}
+              <div className="mt-6 mb-3 px-2">
+                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300 mb-2">
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-[#F28C28]" />
+                    Lahore
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[#FBBF24]">
+                    <span className="w-2 h-2 rounded-full bg-[#FBBF24]" />
+                    Taxila
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <span className="w-2 h-2 rounded-full bg-[#26845B]" />
+                    Karachi
+                  </span>
+                </div>
+
+                <div className="relative h-2 rounded-full bg-white/10 overflow-hidden border border-white/10">
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: 1 }}
+                    transition={{ duration: 1.55, ease: [0.22, 1, 0.36, 1] }}
+                    className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#F28C28] via-[#FBBF24] to-[#26845B]"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs text-slate-300 mt-4">
+                <span className="inline-flex items-center gap-1.5">
+                  <Truck className="w-3.5 h-3.5 text-[#F28C28]" />
+                  {phase === 0
+                    ? 'Connecting Pakistan’s Freight Network...'
+                    : 'Fleet & Dispatch Ready'}
+                </span>
+                <button
+                  type="button"
+                  onClick={onSkip}
+                  className="text-[11px] font-semibold text-[#FBBF24] hover:text-white transition"
+                >
+                  Skip →
+                </button>
+              </div>
+            </motion.div>
+          </div>
+
+          <div className="relative z-10">
+            <TruckArtBorderStrip />
+          </div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};
+
 export function App() {
+  const [showSplash, setShowSplash] = useState(true);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setShowSplash(false), 1700);
+    return () => clearTimeout(timer);
+  }, []);
+
   return (
     <AppProvider>
       <div className="min-h-screen flex flex-col bg-[#EFE8D8] text-[#142B3B] overflow-x-hidden">
+        <TruklySplashLoader
+          visible={showSplash}
+          onSkip={() => setShowSplash(false)}
+        />
         <TopNavigation />
         <main className="flex-1">
           <TruklyRouterView />
