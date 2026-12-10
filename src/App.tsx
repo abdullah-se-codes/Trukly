@@ -6,7 +6,8 @@ import React, {
   useMemo,
   useCallback,
 } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { FreightShipment2D } from './FreightShipment2D';
 import {
   Truck,
   ShieldCheck,
@@ -48,7 +49,6 @@ import {
   Send,
   ArrowLeftRight,
   BadgeCheck,
-  Sparkles,
   KeyRound,
 } from 'lucide-react';
 
@@ -1058,9 +1058,6 @@ interface AppContextValue {
   confirmDialog: ConfirmDialogState | null;
   openConfirmDialog: (cfg: Omit<ConfirmDialogState, 'open'>) => void;
   closeConfirmDialog: () => void;
-  prefillLoginEmail: string | null;
-  setPrefillLoginEmail: React.Dispatch<React.SetStateAction<string | null>>;
-  loginDemoRole: (role: UserRole | 'guest') => Promise<void>;
   loginWithCredentials: (email: string, password: string) => Promise<boolean>;
   changePassword: (
     currentPassword: string,
@@ -1143,9 +1140,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const [vehicles, setVehicles] = useState<Vehicle[]>(INITIAL_VEHICLES);
   const [bookings, setBookings] = useState<BookingRequest[]>(INITIAL_BOOKINGS);
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
-  const [prefillLoginEmail, setPrefillLoginEmail] = useState<string | null>(
-    null
-  );
   const [searchFilters, setSearchFilters] =
     useState<VehicleSearchFilters>(DEFAULT_FILTERS);
   const [isLoadingAction, setIsLoadingAction] = useState(false);
@@ -1208,60 +1202,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
   const getVehicleById = useCallback(
     (vehicleId: string) => vehicles.find((v) => v.id === vehicleId),
     [vehicles]
-  );
-
-  const loginDemoRole = useCallback(
-    async (role: UserRole | 'guest') => {
-      setIsLoadingAction(true);
-      await sleep(SERVICE_CONFIG.SIMULATED_LATENCY_MS);
-      setIsLoadingAction(false);
-
-      if (role === 'guest') {
-        setCurrentUser(null);
-        navigate('/');
-        pushToast({
-          type: 'info',
-          title: 'Switched to Public Visitor View',
-          description: 'Browsing marketplace as an unauthenticated visitor.',
-        });
-        return;
-      }
-
-      const targetEmail =
-        role === 'customer'
-          ? 'customer@trukly.pk'
-          : role === 'driver'
-          ? 'driver@trukly.pk'
-          : 'admin@trucly.pk';
-
-      const found = users.find((u) => u.email === targetEmail) || null;
-      if (
-        found &&
-        userPasswords[found.id] &&
-        userPasswords[found.id] !== DEFAULT_STARTER_PASSWORD
-      ) {
-        setPrefillLoginEmail(found.email);
-        navigate('/login');
-        pushToast({
-          type: 'info',
-          title: 'Private Password Required',
-          description: `Password was customized for ${found.email}. Please sign in with your private password.`,
-        });
-        return;
-      }
-
-      setCurrentUser(found);
-      if (role === 'customer') navigate('/customer/dashboard');
-      if (role === 'driver') navigate('/driver/dashboard');
-      if (role === 'admin') navigate('/admin/dashboard');
-
-      pushToast({
-        type: 'success',
-        title: `Signed in as ${role.charAt(0).toUpperCase() + role.slice(1)}`,
-        description: found ? `Welcome back, ${found.name}` : undefined,
-      });
-    },
-    [users, userPasswords, navigate, pushToast]
   );
 
   const loginWithCredentials = useCallback(
@@ -1344,8 +1284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
       pushToast({
         type: 'success',
         title: 'Password Updated Successfully',
-        description:
-          'Your private password is active. 1-click preview bypass is now locked for this account.',
+        description: 'Your new private password is now active for future sign-ins.',
       });
       return true;
     },
@@ -1726,11 +1665,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({
         confirmDialog,
         openConfirmDialog,
         closeConfirmDialog,
-        loginDemoRole,
         loginWithCredentials,
         changePassword,
-        prefillLoginEmail,
-        setPrefillLoginEmail,
         registerAccount,
         logout,
         addVehicle,
@@ -2081,7 +2017,7 @@ const ChangePasswordCard: React.FC = () => {
         </div>
         <div className="sm:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-1">
           <p className="text-[11px] text-[#5C6B7A]">
-            Once updated, 1-click quick role switching will require your private password.
+            Your new private password takes effect immediately for future sign-ins.
           </p>
           <button
             type="submit"
@@ -2097,12 +2033,11 @@ const ChangePasswordCard: React.FC = () => {
 };
 
 // ============================================================================
-// 9. TOP HACKATHON QUICK ROLE SWITCHER & MAIN NAVBAR
+// 9. MAIN NAVBAR
 // ============================================================================
 
 const TopNavigation: React.FC = () => {
-  const { currentUser, currentRoute, navigate, loginDemoRole, logout } =
-    useApp();
+  const { currentUser, currentRoute, navigate, logout } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const portalRoute: RoutePath =
@@ -2130,53 +2065,6 @@ const TopNavigation: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-40 bg-[#FAF6EC]/95 backdrop-blur border-b border-[#D8CEB8]">
-      {/* Hackathon Preview Quick Role Switcher Bar */}
-      <div className="bg-[#142B3B] text-white border-b border-white/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#F28C28] text-white font-bold tracking-wide text-[10px] uppercase whitespace-nowrap">
-              <Sparkles className="w-3 h-3" />
-              Hackathon Preview
-            </span>
-            <span className="text-slate-300 hidden sm:inline">
-              Quick Role Switcher (Instant 1-Click Portal Access):
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                { key: 'customer', label: 'Customer' },
-                { key: 'driver', label: 'Driver' },
-                { key: 'admin', label: 'Admin' },
-              ] as const
-            ).map((item) => {
-              const active = currentUser?.role === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => loginDemoRole(item.key)}
-                  className={`px-2.5 py-1 rounded-md font-semibold transition whitespace-nowrap ${
-                    active
-                      ? 'bg-[#F28C28] text-white'
-                      : 'bg-white/10 hover:bg-white/20 text-slate-100'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-            {currentUser && (
-              <button
-                onClick={() => loginDemoRole('guest')}
-                className="px-2.5 py-1 rounded-md bg-white/5 hover:bg-white/15 text-slate-300 font-medium transition whitespace-nowrap"
-              >
-                Public View
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
       {/* Main Navigation Bar */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <button
@@ -2394,9 +2282,19 @@ const LandingPage: React.FC = () => {
       <section className="relative bg-[#142B3B] text-white overflow-hidden">
         <PakistaniTruckArtBackdrop variant="hero" />
 
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-16 lg:pt-20 lg:pb-24">
+        <motion.div
+          initial={{ opacity: 0, y: 18, scale: 0.985 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ duration: 1.0, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-16 lg:pt-20 lg:pb-24"
+        >
           <div className="grid lg:grid-cols-12 gap-10 items-center">
-            <div className="lg:col-span-7">
+            <motion.div
+              initial={{ opacity: 0, x: -16 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.9, delay: 0.1, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-7"
+            >
               <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#0D9488]/30 border border-[#FBBF24]/50 text-xs font-semibold text-amber-200 mb-5">
                 <Truck className="w-3.5 h-3.5 text-[#F28C28]" />
                 Digitizing Pakistan’s Traditional Transport Adda
@@ -2429,10 +2327,15 @@ const LandingPage: React.FC = () => {
                   Become a Driver
                 </button>
               </div>
-            </div>
+            </motion.div>
 
             {/* Featured Fleet Preview Card */}
-            <div className="lg:col-span-5">
+            <motion.div
+              initial={{ opacity: 0, x: 16 }}
+              animate={{ opacity: 1, x: 0 }}
+              transition={{ duration: 0.9, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
+              className="lg:col-span-5"
+            >
               <div className="bg-[#FAF6EC]/95 backdrop-blur rounded-2xl border-2 border-[#FBBF24]/60 p-5 text-[#142B3B] shadow-2xl">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#C8640A]">
@@ -2469,7 +2372,7 @@ const LandingPage: React.FC = () => {
                   </button>
                 </div>
               </div>
-            </div>
+            </motion.div>
           </div>
 
           {/* Interactive Compact Search Panel */}
@@ -2550,7 +2453,7 @@ const LandingPage: React.FC = () => {
               </button>
             </div>
           </form>
-        </div>
+        </motion.div>
 
         <TruckArtBorderStrip />
       </section>
@@ -2560,74 +2463,87 @@ const LandingPage: React.FC = () => {
         id="how-it-works"
         className="py-16 lg:py-20 max-w-7xl mx-auto px-4 sm:px-6"
       >
-        <div className="text-center max-w-2xl mx-auto">
-          <span className="text-xs font-bold uppercase tracking-widest text-[#C8640A]">
-            Simple 3-Step Dispatch
-          </span>
-          <h2 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#142B3B] mt-2">
-            How Trukly Works
-          </h2>
-          <p className="text-[#5C6B7A] mt-3 text-sm sm:text-base">
-            Built for traders, factory dispatchers, and households moving across
-            Pakistan without middleman delays.
-          </p>
-        </div>
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        >
+          <div className="text-center max-w-2xl mx-auto">
+            <span className="text-xs font-bold uppercase tracking-widest text-[#C8640A]">
+              Simple 3-Step Dispatch
+            </span>
+            <h2 className="font-heading text-3xl sm:text-4xl font-extrabold text-[#142B3B] mt-2">
+              How Trukly Works
+            </h2>
+            <p className="text-[#5C6B7A] mt-3 text-sm sm:text-base">
+              Built for traders, factory dispatchers, and households moving
+              across Pakistan without middleman delays.
+            </p>
+          </div>
 
-        <div className="mt-12 grid md:grid-cols-3 gap-6">
-          {[
-            {
-              step: '01',
-              icon: Search,
-              accentBg: 'bg-[#F28C28]/15 text-[#C8640A] border-[#F28C28]/30',
-              title: 'Search & Compare',
-              desc: 'Filter available Suzuki Ravi, Shehzore, and Mazda trucks by city, payload capacity (kg), and driver verification status.',
-            },
-            {
-              step: '02',
-              icon: ArrowLeftRight,
-              accentBg: 'bg-[#0D9488]/15 text-[#0F766E] border-[#0D9488]/30',
-              title: 'Send Request & Offer Fare',
-              desc: 'Describe your goods, pick a loading date, and propose your fair PKR fare directly to the vehicle owner-operator.',
-            },
-            {
-              step: '03',
-              icon: Phone,
-              accentBg: 'bg-[#26845B]/15 text-[#26845B] border-[#26845B]/30',
-              title: 'Coordinate Directly & Ship',
-              desc: 'Accept counter-offers transparently, unlock direct +92 driver contact details, and move your cargo stress-free.',
-            },
-          ].map((item) => {
-            const Icon = item.icon;
-            return (
-              <div
-                key={item.step}
-                className="bg-[#FAF6EC] rounded-2xl p-6 border border-[#D8CEB8] shadow-sm relative"
-              >
-                <div className="flex items-center justify-between mb-4">
-                  <div
-                    className={`w-12 h-12 rounded-xl border flex items-center justify-center ${item.accentBg}`}
-                  >
-                    <Icon className="w-6 h-6" />
+          <div className="mt-12 grid md:grid-cols-3 gap-6">
+            {[
+              {
+                step: '01',
+                icon: Search,
+                accentBg: 'bg-[#F28C28]/15 text-[#C8640A] border-[#F28C28]/30',
+                title: 'Search & Compare',
+                desc: 'Filter available Suzuki Ravi, Shehzore, and Mazda trucks by city, payload capacity (kg), and driver verification status.',
+              },
+              {
+                step: '02',
+                icon: ArrowLeftRight,
+                accentBg: 'bg-[#0D9488]/15 text-[#0F766E] border-[#0D9488]/30',
+                title: 'Send Request & Offer Fare',
+                desc: 'Describe your goods, pick a loading date, and propose your fair PKR fare directly to the vehicle owner-operator.',
+              },
+              {
+                step: '03',
+                icon: Phone,
+                accentBg: 'bg-[#26845B]/15 text-[#26845B] border-[#26845B]/30',
+                title: 'Coordinate Directly & Ship',
+                desc: 'Accept counter-offers transparently, unlock direct +92 driver contact details, and move your cargo stress-free.',
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.step}
+                  className="bg-[#FAF6EC] rounded-2xl p-6 border border-[#D8CEB8] shadow-sm relative"
+                >
+                  <div className="flex items-center justify-between mb-4">
+                    <div
+                      className={`w-12 h-12 rounded-xl border flex items-center justify-center ${item.accentBg}`}
+                    >
+                      <Icon className="w-6 h-6" />
+                    </div>
+                    <span className="font-heading text-3xl font-extrabold text-[#D5C9B0] tabular-nums">
+                      {item.step}
+                    </span>
                   </div>
-                  <span className="font-heading text-3xl font-extrabold text-[#D5C9B0] tabular-nums">
-                    {item.step}
-                  </span>
+                  <h3 className="font-heading text-lg font-bold text-[#142B3B]">
+                    {item.title}
+                  </h3>
+                  <p className="text-sm text-[#5C6B7A] mt-2 leading-relaxed">
+                    {item.desc}
+                  </p>
                 </div>
-                <h3 className="font-heading text-lg font-bold text-[#142B3B]">
-                  {item.title}
-                </h3>
-                <p className="text-sm text-[#5C6B7A] mt-2 leading-relaxed">
-                  {item.desc}
-                </p>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        </motion.div>
       </section>
 
       {/* Popular Cargo Vehicles */}
       <section className="py-14 bg-[#E3D8C0] border-y border-[#CFC2A6]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          className="max-w-7xl mx-auto px-4 sm:px-6"
+        >
           <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
             <div>
               <div className="flex items-center gap-2.5">
@@ -2654,7 +2570,7 @@ const LandingPage: React.FC = () => {
               <VehicleCard key={v.id} vehicle={v} />
             ))}
           </div>
-        </div>
+        </motion.div>
       </section>
 
       {/* Why Choose Trukly */}
@@ -2662,6 +2578,12 @@ const LandingPage: React.FC = () => {
         id="why-trukly"
         className="py-16 lg:py-20 max-w-7xl mx-auto px-4 sm:px-6"
       >
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        >
         <div className="text-center max-w-2xl mx-auto">
           <span className="text-xs font-bold uppercase tracking-widest text-[#26845B]">
             Built for Pakistani Logistics
@@ -2719,6 +2641,7 @@ const LandingPage: React.FC = () => {
             );
           })}
         </div>
+        </motion.div>
       </section>
 
       {/* Become a Driver CTA Banner (Accented with Truck Art) */}
@@ -2757,7 +2680,13 @@ const LandingPage: React.FC = () => {
 
       {/* Platform Statistics & Testimonials */}
       <section className="py-14 bg-[#E3D8C0] border-t border-[#CFC2A6]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+        <motion.div
+          initial={{ opacity: 0, y: 24 }}
+          whileInView={{ opacity: 1, y: 0 }}
+          viewport={{ once: true, amount: 0.12 }}
+          transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+          className="max-w-7xl mx-auto px-4 sm:px-6"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
             <div>
               <h2 className="font-heading text-2xl sm:text-3xl font-extrabold text-[#142B3B]">
@@ -2835,8 +2764,11 @@ const LandingPage: React.FC = () => {
               </div>
             ))}
           </div>
-        </div>
+        </motion.div>
       </section>
+
+      {/* Interactive 2D Swipe Dispatch Transition at the Very End */}
+      <FreightShipment2D onExploreFleet={() => navigate('/vehicles')} />
     </div>
   );
 };
@@ -2962,9 +2894,6 @@ const AuthPage: React.FC<{
   const {
     loginWithCredentials,
     registerAccount,
-    loginDemoRole,
-    prefillLoginEmail,
-    setPrefillLoginEmail,
     isLoadingAction,
     navigate,
   } = useApp();
@@ -2975,9 +2904,7 @@ const AuthPage: React.FC<{
   );
   const [showPassword, setShowPassword] = useState(false);
 
-  const [loginEmail, setLoginEmail] = useState(
-    prefillLoginEmail || 'customer@trukly.pk'
-  );
+  const [loginEmail, setLoginEmail] = useState('customer@trukly.pk');
   const [loginPassword, setLoginPassword] = useState('');
 
   const [name, setName] = useState('');
@@ -2993,15 +2920,6 @@ const AuthPage: React.FC<{
     setTab(initialTab);
     if (forceDriver) setRole('driver');
   }, [initialTab, forceDriver]);
-
-  useEffect(() => {
-    if (prefillLoginEmail) {
-      setTab('login');
-      setLoginEmail(prefillLoginEmail);
-      setLoginPassword('');
-      setPrefillLoginEmail(null);
-    }
-  }, [prefillLoginEmail, setPrefillLoginEmail]);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -3147,35 +3065,6 @@ const AuthPage: React.FC<{
                 <LogIn className="w-4 h-4" />
                 {isLoadingAction ? 'Signing in...' : 'Sign In to Trukly'}
               </button>
-
-              <div className="pt-4 border-t border-[#D8CEB8]">
-                <p className="text-xs font-semibold text-[#5C6B7A] mb-2.5 text-center">
-                  Instant 1-Click Demo Login (locked once password is changed)
-                </p>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => loginDemoRole('customer')}
-                    className="py-2 px-2 rounded-xl border border-[#D8CEB8] hover:border-[#F28C28] bg-[#EFE8D8] text-xs font-semibold text-[#142B3B] transition"
-                  >
-                    Demo Customer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => loginDemoRole('driver')}
-                    className="py-2 px-2 rounded-xl border border-[#D8CEB8] hover:border-[#0D9488] bg-[#EFE8D8] text-xs font-semibold text-[#142B3B] transition"
-                  >
-                    Demo Driver
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => loginDemoRole('admin')}
-                    className="py-2 px-2 rounded-xl border border-[#D8CEB8] hover:border-[#26845B] bg-[#EFE8D8] text-xs font-semibold text-[#142B3B] transition"
-                  >
-                    Demo Admin
-                  </button>
-                </div>
-              </div>
             </form>
           ) : (
             <form onSubmit={handleRegisterSubmit} className="space-y-4">
@@ -3636,7 +3525,7 @@ const VehicleDetailsPage: React.FC<{ vehicleId: string }> = ({ vehicleId }) => {
         type: 'info',
         title: 'Sign in as Customer to Book',
         description:
-          'Redirecting you to Sign In (1-click Demo Customer available).',
+          'Please sign in with your Customer account to send a booking request.',
       });
       navigate('/login');
       return;
@@ -5594,15 +5483,23 @@ const TruklyRouterView: React.FC = () => {
             Driver Portal Access
           </h2>
           <p className="text-sm text-[#718096] mt-2">
-            Use the Hackathon Preview bar above or sign in with a driver account
-            to manage vehicles and bookings.
+            Sign in with a driver account or register as a driver partner to
+            manage vehicles and bookings.
           </p>
-          <button
-            onClick={() => navigate('/register-driver')}
-            className="mt-5 px-5 py-2.5 rounded-xl bg-[#F28C28] text-white text-sm font-semibold"
-          >
-            Register as Driver
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              onClick={() => navigate('/login')}
+              className="px-5 py-2.5 rounded-xl bg-[#142B3B] text-white text-sm font-semibold"
+            >
+              Sign In
+            </button>
+            <button
+              onClick={() => navigate('/register-driver')}
+              className="px-5 py-2.5 rounded-xl bg-[#F28C28] text-white text-sm font-semibold"
+            >
+              Register as Driver
+            </button>
+          </div>
         </div>
       );
     }
@@ -5618,169 +5515,69 @@ const TruklyRouterView: React.FC = () => {
   return <LandingPage />;
 };
 
-const TruklySplashLoader: React.FC<{
-  visible: boolean;
-  onSkip: () => void;
-}> = ({ visible, onSkip }) => {
-  const [phase, setPhase] = useState(0);
+const PageRevealCurtain: React.FC = () => {
+  const prefersReducedMotion = useReducedMotion();
+  const [revealed, setRevealed] = useState(Boolean(prefersReducedMotion));
 
-  useEffect(() => {
-    if (!visible) return;
-    const t = setTimeout(() => setPhase(1), 850);
-    return () => clearTimeout(t);
-  }, [visible]);
+  if (prefersReducedMotion || revealed) return null;
 
   return (
-    <AnimatePresence>
-      {visible && (
-        <motion.div
-          key="trukly-splash"
-          initial={{ opacity: 1 }}
-          exit={{ opacity: 0, transition: { duration: 0.42, ease: 'easeOut' } }}
-          className="fixed inset-0 z-50 bg-[#142B3B] flex flex-col justify-between overflow-hidden select-none"
-          role="status"
-          aria-label="Loading Trukly"
-        >
-          <PakistaniTruckArtBackdrop variant="hero" />
-          <div className="absolute inset-0 pointer-events-none bg-[radial-gradient(circle_at_50%_48%,rgba(20,43,59,0.58)_0%,rgba(15,32,45,0.88)_72%,rgba(11,25,36,0.96)_100%)]" />
+    <div
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-50 flex overflow-hidden"
+    >
+      {/* Left Shutter Curtain */}
+      <motion.div
+        initial={{ x: '0%' }}
+        animate={{ x: '-102%' }}
+        transition={{ duration: 1.0, ease: [0.16, 1, 0.3, 1] }}
+        style={{ willChange: 'transform' }}
+        className="w-1/2 h-full bg-[#142B3B] border-r-4 border-[#F28C28] shadow-2xl"
+      />
+      {/* Right Shutter Curtain */}
+      <motion.div
+        initial={{ x: '0%' }}
+        animate={{ x: '102%' }}
+        transition={{ duration: 1.0, ease: [0.16, 1, 0.3, 1] }}
+        onAnimationComplete={() => setRevealed(true)}
+        style={{ willChange: 'transform' }}
+        className="w-1/2 h-full bg-[#142B3B] border-l-4 border-[#26845B] shadow-2xl"
+      />
+    </div>
+  );
+};
 
-          <div className="relative z-10">
-            <TruckArtBorderStrip />
-          </div>
+const AnimatedRouteContent: React.FC = () => {
+  const { currentRoute } = useApp();
+  const prefersReducedMotion = useReducedMotion();
 
-          <div className="relative z-10 flex-1 flex items-center justify-center px-4">
-            <motion.div
-              initial={{ opacity: 0, y: 14, scale: 0.96 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              transition={{ duration: 0.45, ease: 'easeOut' }}
-              className="w-full max-w-md rounded-2xl bg-[#142B3B]/90 backdrop-blur-md border border-[#FBBF24]/35 p-7 sm:p-8 shadow-2xl text-center"
-            >
-              {/* Animated Crest */}
-              <div className="relative mx-auto w-20 h-20 flex items-center justify-center mb-4">
-                <motion.div
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 14, repeat: Infinity, ease: 'linear' }}
-                  className="absolute inset-0 rounded-full border border-dashed border-[#FBBF24]/45"
-                />
-                <motion.svg
-                  width="58"
-                  height="58"
-                  viewBox="0 0 44 44"
-                  fill="none"
-                  xmlns="http://www.w3.org/2000/svg"
-                  initial={{ scale: 0.8 }}
-                  animate={{ scale: [0.95, 1.03, 1] }}
-                  transition={{ duration: 0.9, ease: 'easeOut' }}
-                >
-                  <path
-                    d="M14 2H30L42 14V30L30 42H14L2 30V14L14 2Z"
-                    fill="#FAF6EC"
-                  />
-                  <path
-                    d="M15.2 4.5H28.8L39.5 15.2V28.8L28.8 39.5H15.2L4.5 28.8V15.2L15.2 4.5Z"
-                    stroke="#FBBF24"
-                    strokeWidth="1.25"
-                    strokeOpacity="0.9"
-                  />
-                  <path
-                    d="M11 16H24.5L32.5 22L24.5 28H11L17.5 22L11 16Z"
-                    fill="#F28C28"
-                  />
-                  <path
-                    d="M18.5 13H26.5L35 22L26.5 31H18.5L26 22L18.5 13Z"
-                    fill="#26845B"
-                    fillOpacity="0.94"
-                  />
-                  <path
-                    d="M22 8.5L23.8 11.2L22 13.9L20.2 11.2L22 8.5Z"
-                    fill="#FBBF24"
-                  />
-                  <path
-                    d="M22 30.1L23.8 32.8L22 35.5L20.2 32.8L22 30.1Z"
-                    fill="#FBBF24"
-                  />
-                </motion.svg>
-              </div>
+  if (prefersReducedMotion) {
+    return <TruklyRouterView />;
+  }
 
-              <h1 className="font-heading text-3xl font-extrabold tracking-tight text-[#FAF6EC]">
-                Truk<span className="text-[#F28C28]">ly</span>
-              </h1>
-              <p className="text-xs font-semibold tracking-wider uppercase text-[#FBBF24] mt-1">
-                The Right Ride for Every Load
-              </p>
-
-              {/* Animated Route Corridor */}
-              <div className="mt-6 mb-3 px-2">
-                <div className="flex items-center justify-between text-[11px] font-semibold text-slate-300 mb-2">
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-[#F28C28]" />
-                    Lahore
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-[#FBBF24]">
-                    <span className="w-2 h-2 rounded-full bg-[#FBBF24]" />
-                    Taxila
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-[#26845B]" />
-                    Karachi
-                  </span>
-                </div>
-
-                <div className="relative h-2 rounded-full bg-white/10 overflow-hidden border border-white/10">
-                  <motion.div
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: 1 }}
-                    transition={{ duration: 1.55, ease: [0.22, 1, 0.36, 1] }}
-                    className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#F28C28] via-[#FBBF24] to-[#26845B]"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2 text-xs text-slate-300 mt-4">
-                <span className="inline-flex items-center gap-1.5">
-                  <Truck className="w-3.5 h-3.5 text-[#F28C28]" />
-                  {phase === 0
-                    ? 'Connecting Pakistan’s Freight Network...'
-                    : 'Fleet & Dispatch Ready'}
-                </span>
-                <button
-                  type="button"
-                  onClick={onSkip}
-                  className="text-[11px] font-semibold text-[#FBBF24] hover:text-white transition"
-                >
-                  Skip →
-                </button>
-              </div>
-            </motion.div>
-          </div>
-
-          <div className="relative z-10">
-            <TruckArtBorderStrip />
-          </div>
-        </motion.div>
-      )}
+  return (
+    <AnimatePresence mode="wait">
+      <motion.div
+        key={currentRoute}
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, y: -8 }}
+        transition={{ duration: 0.42, ease: [0.16, 1, 0.3, 1] }}
+      >
+        <TruklyRouterView />
+      </motion.div>
     </AnimatePresence>
   );
 };
 
 export function App() {
-  const [showSplash, setShowSplash] = useState(true);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setShowSplash(false), 1700);
-    return () => clearTimeout(timer);
-  }, []);
-
   return (
     <AppProvider>
-      <div className="min-h-screen flex flex-col bg-[#EFE8D8] text-[#142B3B] overflow-x-hidden">
-        <TruklySplashLoader
-          visible={showSplash}
-          onSkip={() => setShowSplash(false)}
-        />
+      <div className="min-h-screen flex flex-col bg-[#EFE8D8] text-[#142B3B] overflow-x-clip">
+        <PageRevealCurtain />
         <TopNavigation />
         <main className="flex-1">
-          <TruklyRouterView />
+          <AnimatedRouteContent />
         </main>
         <Footer />
         <ToastContainer />
